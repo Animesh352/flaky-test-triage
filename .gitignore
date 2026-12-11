@@ -1,0 +1,8 @@
+__pycache__/
+*.egg-info/
+.venv/
+data/
+mlruns/
+mlflow.db
+artifacts/
+.pytest_cache/
