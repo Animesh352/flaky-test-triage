@@ -6,3 +6,4 @@ mlruns/
 mlflow.db
 artifacts/
 .pytest_cache/
+results/*.csv.gz
