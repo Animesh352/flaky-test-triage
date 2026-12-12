@@ -87,6 +87,16 @@ def table(df: pd.DataFrame, score_col: str, threshold: float, flaky_shares, k: i
     return pd.DataFrame(rows)
 
 
+def threshold_sweep(df: pd.DataFrame, thresholds, flaky_share: float = 0.3, k: int = 1) -> pd.DataFrame:
+    rows = []
+    for col, label in (("code_stratified", "seen projects"), ("code_leave_project_out", "unseen project")):
+        for t in thresholds:
+            c = expected_costs(df, col, "model", t, flaky_share, k)
+            rows.append({"scores": label, "threshold": t, "wasted_fixes": round(c["wasted_fixes"], 1),
+                         "reruns": round(c["reruns"], 1)})
+    return pd.DataFrame(rows)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--scores", default="results/oof_scores.csv.gz")
@@ -105,6 +115,8 @@ def main() -> None:
     Path(args.out).mkdir(exist_ok=True)
     result.to_csv(Path(args.out) / f"fix_attempts_k{args.reruns}.csv", index=False)
     print(result.to_string(index=False))
+    sweep = threshold_sweep(df, (0.05, 0.1, 0.2, 0.3, 0.5), k=args.reruns)
+    sweep.to_csv(Path(args.out) / f"threshold_sweep_k{args.reruns}.csv", index=False)
 
 
 if __name__ == "__main__":

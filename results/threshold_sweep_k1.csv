@@ -1,0 +1,11 @@
+scores,threshold,wasted_fixes,reruns
+seen projects,0.05,139.1,598.2
+seen projects,0.1,142.3,463.6
+seen projects,0.2,143.2,391.0
+seen projects,0.3,144.1,362.9
+seen projects,0.5,149.5,333.4
+unseen project,0.05,144.2,742.5
+unseen project,0.1,160.0,533.2
+unseen project,0.2,254.6,212.8
+unseen project,0.3,270.6,139.8
+unseen project,0.5,284.0,75.6
