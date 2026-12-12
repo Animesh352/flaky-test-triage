@@ -1,0 +1,37 @@
+import pandas as pd
+import pytest
+
+from flaky_triage.simulate import expected_costs
+
+DF = pd.DataFrame({
+    "repo": ["a", "a", "b", "b"],
+    "flaky": [1, 0, 1, 0],
+    "fail_rate": [0.5, 0.0, 0.1, 0.0],
+    "score": [0.9, 0.2, 0.3, 0.7],
+})
+
+
+def run(policy, k=1):
+    return expected_costs(DF, "score", policy, 0.5, flaky_share=0.3, k=k)
+
+
+def test_fix_all_wastes_every_flaky_failure():
+    assert run("fix_all")["wasted_fixes"] == pytest.approx(300)
+    assert run("fix_all")["reruns"] == 0
+
+
+def test_oracle_matches_rerun_all_waste_with_fewer_reruns():
+    assert run("oracle")["wasted_fixes"] == pytest.approx(run("rerun_all")["wasted_fixes"])
+    assert run("oracle")["reruns"] < run("rerun_all")["reruns"]
+
+
+def test_rerun_all_waste_from_failure_rates():
+    # Flaky failures come 5:1 from the two tests; a fix is wasted if the one rerun fails too.
+    expected = 300 * (5 / 6 * 0.5 + 1 / 6 * 0.1)
+    assert run("rerun_all")["wasted_fixes"] == pytest.approx(expected)
+
+
+def test_model_sits_between():
+    m = run("model")
+    assert run("rerun_all")["wasted_fixes"] <= m["wasted_fixes"] <= 300
+    assert m["reruns"] <= run("rerun_all")["reruns"]

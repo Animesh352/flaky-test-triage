@@ -1,0 +1,25 @@
+scores,flaky_share,policy,wasted_fixes,wasted_fixes_ci,reruns,reruns_ci
+seen projects,0.1,fix_all,100.0,100.0-100.0,0.0,0.0-0.0
+seen projects,0.1,rerun_all,46.2,16.1-54.0,1000.0,1000.0-1000.0
+seen projects,0.1,model,49.8,25.3-63.5,161.2,90.9-237.0
+seen projects,0.1,oracle,46.2,18.4-54.4,100.0,100.0-100.0
+seen projects,0.3,fix_all,300.0,300.0-300.0,0.0,0.0-0.0
+seen projects,0.3,rerun_all,138.6,55.7-162.9,1000.0,1000.0-1000.0
+seen projects,0.3,model,149.5,72.2-189.6,333.4,183.4-395.4
+seen projects,0.3,oracle,138.6,53.6-163.2,300.0,300.0-300.0
+seen projects,0.5,fix_all,500.0,500.0-500.0,0.0,0.0-0.0
+seen projects,0.5,rerun_all,231.0,88.1-272.5,1000.0,1000.0-1000.0
+seen projects,0.5,model,249.2,127.1-308.0,505.7,313.4-549.3
+seen projects,0.5,oracle,231.0,86.0-272.2,500.0,500.0-500.0
+unseen project,0.1,fix_all,100.0,100.0-100.0,0.0,0.0-0.0
+unseen project,0.1,rerun_all,46.2,16.1-54.0,1000.0,1000.0-1000.0
+unseen project,0.1,model,94.7,77.6-99.6,76.7,23.3-186.1
+unseen project,0.1,oracle,46.2,18.4-54.4,100.0,100.0-100.0
+unseen project,0.3,fix_all,300.0,300.0-300.0,0.0,0.0-0.0
+unseen project,0.3,rerun_all,138.6,55.7-162.9,1000.0,1000.0-1000.0
+unseen project,0.3,model,284.0,232.4-298.8,75.6,21.0-208.8
+unseen project,0.3,oracle,138.6,53.6-163.2,300.0,300.0-300.0
+unseen project,0.5,fix_all,500.0,500.0-500.0,0.0,0.0-0.0
+unseen project,0.5,rerun_all,231.0,88.1-272.5,1000.0,1000.0-1000.0
+unseen project,0.5,model,473.3,387.4-497.9,74.6,17.9-212.0
+unseen project,0.5,oracle,231.0,86.0-272.2,500.0,500.0-500.0
