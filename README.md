@@ -2,7 +2,7 @@
 
 When a test fails in CI, a coding agent (or a person) has to decide whether the failure is real or the test is flaky. Trying to fix a flaky test wastes a fix attempt, and rerunning every failure wastes CI time. This project trains a model that scores how likely a test is to be flaky, serves it through MCP so an agent can ask before it starts a fix, and measures what that saves.
 
-Work in progress. So far: the dataset, three models, and their evaluation tracked in MLflow.
+Work in progress. Done so far: the dataset, three models tracked in MLflow, the MCP server, and the fix-attempt analysis. Still to come: CI, Docker and a diagram.
 
 ## Data
 
@@ -38,6 +38,58 @@ Each model is scored two ways. Stratified 5-fold CV mixes tests from all project
 The chance level for PR-AUC is 0.037. Within a project the models are useful. On a new project they rank flaky tests better than chance but most of what they flag is not flaky, because much of the signal is project-specific vocabulary. In practice that means training on your own repository's rerun history, not shipping one global model. Full numbers are in `results/cv_metrics.csv`.
 
 The served model is `code`, trained on all tests and registered in MLflow as `flaky-triage-code` with the alias `champion`.
+
+## Using it from an agent
+
+The MCP server exposes two tools. `classify_failure` takes the body of a failing test, and optionally its recent results on the same commit, and returns a flaky probability, a recommendation (`rerun` or `investigate`), a reason, and the flakiness-related patterns it found in the code. If the test both passed and failed on the same commit it is flaky by definition and the model is skipped. `model_info` reports the model and threshold in use.
+
+```bash
+python -m flaky_triage.mcp_server     # stdio; loads models:/flaky-triage-code@champion
+```
+
+Client config:
+
+```json
+{
+  "mcpServers": {
+    "flaky-triage": {
+      "command": "python",
+      "args": ["-m", "flaky_triage.mcp_server"],
+      "env": {
+        "MLFLOW_TRACKING_URI": "sqlite:////absolute/path/to/mlflow.db",
+        "FLAKY_TRIAGE_THRESHOLD": "0.5"
+      }
+    }
+  }
+}
+```
+
+`FLAKY_TRIAGE_MODEL_URI` can point at any MLflow model, including a saved model folder.
+
+## Does it save fix attempts?
+
+`python -m flaky_triage.simulate` models a stream of CI failures. A share of them come from flaky tests, weighted by how often each test failed in the 10,000 reruns, and the rest are real regressions on random tests, which fail every rerun. Each policy is scored on wasted fix attempts (trying to fix a flaky failure) and reruns, as expected counts per 1,000 failures. Scores are out-of-fold, and the intervals resample projects.
+
+- `fix_all`: try a fix on every failure.
+- `rerun_all`: rerun once, fix only if it fails again.
+- `model`: rerun first only when the flaky score is at least 0.5.
+- `oracle`: rerun exactly the flaky failures.
+
+With 30% of failures coming from flaky tests and one rerun:
+
+| Policy | Scores from | Wasted fixes | Reruns |
+|---|---|---|---|
+| fix_all | | 300 | 0 |
+| rerun_all | | 139 (56-163) | 1000 |
+| oracle | | 139 (54-163) | 300 |
+| model | seen projects | 150 (72-190) | 333 (183-395) |
+| model | unseen project | 284 (232-299) | 76 (21-209) |
+
+One rerun does not clear every flaky failure, because the tests that fail most often in CI are the ones that fail most often on a rerun too. On projects it has seen, the model gets almost all of the benefit of rerunning everything with a third of the reruns, close to the oracle. On a new project at the default threshold it flags too little to matter. Lowering the threshold to 0.1 on unseen projects gives 160 wasted fixes for 533 reruns, about half the reruns of `rerun_all`, but that threshold was picked after looking at these numbers, so treat it as a guide (`results/threshold_sweep_k1.csv`). Results with three reruns are in `results/fix_attempts_k3.csv`.
+
+### End to end through MCP
+
+`python -m flaky_triage.agent_replay` trains the code model without spring-boot, serves it with the real MCP server over stdio, and replays 500 sampled spring-boot failures, calling `classify_failure` for each one. It wasted 135 fix attempts with 3 reruns, against 64 wasted with 500 reruns for `rerun_all`. That matches the unseen-project result above. Tool latency was 7 ms at the median. The run is logged to MLflow as `agent-replay-spring-projects-spring-boot`.
 
 ## License
 
