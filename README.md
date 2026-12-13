@@ -1,8 +1,21 @@
 # flaky-triage
 
+[![CI](https://github.com/Animesh352/flaky-test-triage/actions/workflows/ci.yml/badge.svg)](https://github.com/Animesh352/flaky-test-triage/actions/workflows/ci.yml)
+
 When a test fails in CI, a coding agent (or a person) has to decide whether the failure is real or the test is flaky. Trying to fix a flaky test wastes a fix attempt, and rerunning every failure wastes CI time. This project trains a model that scores how likely a test is to be flaky, serves it through MCP so an agent can ask before it starts a fix, and measures what that saves.
 
-Work in progress. Done so far: the dataset, three models tracked in MLflow, the MCP server, and the fix-attempt analysis. Still to come: CI, Docker and a diagram.
+The short version: on projects it was trained on, the model gets almost all the benefit of rerunning every failure with a third of the reruns. On a project it has never seen, it catches too few flaky tests at the default threshold to help much. Both results are below with confidence intervals.
+
+```mermaid
+flowchart LR
+    A[FlakeFlagger data] --> B[Feature and token pipeline]
+    B --> C[Cross-validation runs]
+    C --> D[(MLflow tracking and registry)]
+    D -->|champion alias| E[MCP server]
+    F[Coding agent] -->|classify_failure| E
+    E -->|rerun or investigate| F
+    C --> G[Fix-attempt simulation]
+```
 
 ## Data
 
@@ -90,6 +103,17 @@ One rerun does not clear every flaky failure, because the tests that fail most o
 ### End to end through MCP
 
 `python -m flaky_triage.agent_replay` trains the code model without spring-boot, serves it with the real MCP server over stdio, and replays 500 sampled spring-boot failures, calling `classify_failure` for each one. It wasted 135 fix attempts with 3 reruns, against 64 wasted with 500 reruns for `rerun_all`. That matches the unseen-project result above. Tool latency was 7 ms at the median. The run is logged to MLflow as `agent-replay-spring-projects-spring-boot`.
+
+## Docker
+
+The image downloads the pinned data, trains and registers the model at build time, and runs the MCP server over stdio.
+
+```bash
+docker build -t flaky-triage .
+docker run -i --rm flaky-triage
+```
+
+For an MCP client, use `docker` as the command with `["run", "-i", "--rm", "flaky-triage"]` as the arguments. CI builds the image on every push and checks that it returns a score for a sample test.
 
 ## License
 
