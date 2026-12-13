@@ -8,6 +8,8 @@ reproduce on every rerun. An agent handles each failure with one policy:
   fix_all      try a fix right away
   rerun_all    rerun up to k times and only fix if every rerun fails
   model        rerun first only when the flaky score is at or above the threshold
+  model_top    rerun first when the score is in the top share (top) of the test's own
+               project; uses no labels, only how the project's tests score
   oracle       rerun exactly the flaky failures (upper bound)
 
 A fix attempt on a flaky failure is wasted. Real failures are never dropped by
@@ -25,11 +27,19 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-POLICIES = ("fix_all", "rerun_all", "model", "oracle")
+POLICIES = ("fix_all", "rerun_all", "model", "model_top", "oracle")
+SCORE_SETS = (
+    ("code_stratified", "code, seen projects"),
+    ("code_leave_project_out", "code, unseen project"),
+    ("shared_leave_project_out", "shared, unseen project"),
+    ("suite_leave_project_out", "suite, unseen project"),
+)
 
 
 def expected_costs(df: pd.DataFrame, score_col: str, policy: str, threshold: float,
-                   flaky_share: float, k: int = 1) -> dict[str, float]:
+                   flaky_share: float, k: int = 1, top: float = 0.1) -> dict[str, float]:
+    if policy == "model_top":
+        df = df.assign(_pct=df.groupby("repo")[score_col].rank(pct=True, method="first"))
     flaky = df[(df["flaky"] == 1) & (df["fail_rate"] > 0)]
     r = flaky["fail_rate"].to_numpy()
     w_flaky = r / r.sum()                          # which flaky test produced the failure
@@ -42,6 +52,9 @@ def expected_costs(df: pd.DataFrame, score_col: str, policy: str, threshold: flo
     elif policy == "model":
         gate_f = flaky[score_col].to_numpy() >= threshold
         gate_r = df[score_col].to_numpy() >= threshold
+    elif policy == "model_top":
+        gate_f = flaky["_pct"].to_numpy() > 1 - top
+        gate_r = df["_pct"].to_numpy() > 1 - top
     elif policy == "oracle":
         gate_f, gate_r = np.ones(len(flaky), bool), np.zeros(len(df), bool)
     else:
@@ -63,20 +76,20 @@ def expected_costs(df: pd.DataFrame, score_col: str, policy: str, threshold: flo
 
 
 def table(df: pd.DataFrame, score_col: str, threshold: float, flaky_shares, k: int = 1,
-          n_boot: int = 500, seed: int = 0) -> pd.DataFrame:
+          top: float = 0.1, n_boot: int = 500, seed: int = 0) -> pd.DataFrame:
     rng = np.random.default_rng(seed)
     projects = df["repo"].unique()
     by_project = {p: df[df["repo"] == p] for p in projects}
     rows = []
     for share in flaky_shares:
         for policy in POLICIES:
-            point = expected_costs(df, score_col, policy, threshold, share, k)
+            point = expected_costs(df, score_col, policy, threshold, share, k, top)
             boot = []
             for _ in range(n_boot):
                 sample = pd.concat([by_project[p] for p in rng.choice(projects, len(projects))])
                 if ((sample["flaky"] == 1) & (sample["fail_rate"] > 0)).sum() == 0:
                     continue
-                boot.append(expected_costs(sample, score_col, policy, threshold, share, k))
+                boot.append(expected_costs(sample, score_col, policy, threshold, share, k, top))
             boot = pd.DataFrame(boot)
             row = {"flaky_share": share, "policy": policy}
             for key in ("wasted_fixes", "reruns"):
@@ -102,13 +115,16 @@ def main() -> None:
     ap.add_argument("--scores", default="results/oof_scores.csv.gz")
     ap.add_argument("--threshold", type=float, default=0.5)
     ap.add_argument("--reruns", type=int, default=1)
+    ap.add_argument("--top", type=float, default=0.1, help="share of each project flagged by model_top")
     ap.add_argument("--out", default="results")
     args = ap.parse_args()
     df = pd.read_csv(args.scores)
     shares = (0.1, 0.3, 0.5)
     out = []
-    for col, label in (("code_stratified", "seen projects"), ("code_leave_project_out", "unseen project")):
-        t = table(df, col, args.threshold, shares, k=args.reruns)
+    for col, label in SCORE_SETS:
+        if col not in df:
+            continue
+        t = table(df, col, args.threshold, shares, k=args.reruns, top=args.top)
         t.insert(0, "scores", label)
         out.append(t)
     result = pd.concat(out)

@@ -35,3 +35,16 @@ def test_model_sits_between():
     m = run("model")
     assert run("rerun_all")["wasted_fixes"] <= m["wasted_fixes"] <= 300
     assert m["reruns"] <= run("rerun_all")["reruns"]
+
+
+def test_model_top_flags_top_share_of_each_project():
+    df = pd.DataFrame({
+        "repo": ["a"] * 10 + ["b"] * 10,
+        "flaky": [1] + [0] * 9 + [1] + [0] * 9,
+        "fail_rate": [0.5] + [0.0] * 9 + [0.5] + [0.0] * 9,
+        # project b scores everything low, but its flaky test is still its top score
+        "s": [0.9] + [0.1] * 9 + [0.2] + [0.01] * 9,
+    })
+    c = expected_costs(df, "s", "model_top", threshold=0.5, flaky_share=1.0, k=1, top=0.1)
+    fixed = expected_costs(df, "s", "model", threshold=0.5, flaky_share=1.0, k=1)
+    assert c["wasted_fixes"] < fixed["wasted_fixes"]
