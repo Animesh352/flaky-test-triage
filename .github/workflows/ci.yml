@@ -26,3 +26,25 @@ jobs:
       - run: pip install -e ".[dev]"
       - run: ruff check src tests
       - run: pytest -q
+
+  docker:
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - name: Check out
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}"
+          git fetch -q --depth 1 origin "${{ github.sha }}"
+          git checkout -q FETCH_HEAD
+      - name: Build image
+        run: docker build -t flaky-triage .
+      - name: Smoke test the served model
+        run: |
+          docker run --rm --entrypoint python flaky-triage -c "
+          from flaky_triage.predictor import Triage, load_model
+          t = Triage(load_model())
+          v = t.classify('@Test public void waits() throws Exception { Thread.sleep(500); assertTrue(server.isUp()); }')
+          print(v.to_dict())
+          assert 0.0 <= v.flaky_probability <= 1.0
+          "

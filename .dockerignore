@@ -1,0 +1,6 @@
+.git
+data
+mlruns
+mlflow.db
+results/*.csv.gz
+**/__pycache__
