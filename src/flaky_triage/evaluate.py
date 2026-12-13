@@ -41,6 +41,19 @@ def point_metrics(y: np.ndarray, s: np.ndarray, threshold: float = 0.5) -> dict[
     }
 
 
+def per_project_pr_auc(y, s, groups) -> float:
+    """Mean PR-AUC over projects with at least one flaky test.
+
+    Pooled PR-AUC also rewards scores that line up across projects. This one
+    only asks whether the model ranks a project's own tests well, which is what
+    matters when one team triages one codebase.
+    """
+    y, s, groups = np.asarray(y), np.asarray(s), np.asarray(groups)
+    vals = [average_precision_score(y[groups == g], s[groups == g])
+            for g in np.unique(groups) if y[groups == g].any()]
+    return float(np.mean(vals))
+
+
 def bootstrap_ci(y, s, groups=None, n: int = 1000, seed: int = 0, threshold: float = 0.5):
     """95% intervals. With groups, resample whole projects (cluster bootstrap)."""
     rng = np.random.default_rng(seed)

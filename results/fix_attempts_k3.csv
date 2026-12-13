@@ -1,25 +1,61 @@
 scores,flaky_share,policy,wasted_fixes,wasted_fixes_ci,reruns,reruns_ci
-seen projects,0.1,fix_all,100.0,100.0-100.0,0.0,0.0-0.0
-seen projects,0.1,rerun_all,13.8,1.1-18.8,2870.8,2820.0-2884.3
-seen projects,0.1,model,19.0,9.7-55.3,362.7,180.7-582.7
-seen projects,0.1,oracle,13.8,1.9-18.5,170.8,123.0-184.6
-seen projects,0.3,fix_all,300.0,300.0-300.0,0.0,0.0-0.0
-seen projects,0.3,rerun_all,41.3,6.8-59.9,2612.4,2473.9-2654.0
-seen projects,0.3,model,57.1,25.9-164.8,637.8,306.4-799.2
-seen projects,0.3,oracle,41.3,4.9-58.2,512.4,369.5-554.2
-seen projects,0.5,fix_all,500.0,500.0-500.0,0.0,0.0-0.0
-seen projects,0.5,rerun_all,68.8,8.1-94.7,2354.0,2111.2-2424.4
-seen projects,0.5,model,95.1,48.8-253.8,912.9,440.8-1047.9
-seen projects,0.5,oracle,68.8,5.2-99.6,854.0,603.8-925.1
-unseen project,0.1,fix_all,100.0,100.0-100.0,0.0,0.0-0.0
-unseen project,0.1,rerun_all,13.8,1.1-18.8,2870.8,2820.0-2884.3
-unseen project,0.1,model,93.5,72.9-99.4,218.6,64.7-539.6
-unseen project,0.1,oracle,13.8,1.9-18.5,170.8,123.0-184.6
-unseen project,0.3,fix_all,300.0,300.0-300.0,0.0,0.0-0.0
-unseen project,0.3,rerun_all,41.3,6.8-59.9,2612.4,2473.9-2654.0
-unseen project,0.3,model,280.4,218.3-298.7,192.1,55.5-505.4
-unseen project,0.3,oracle,41.3,4.9-58.2,512.4,369.5-554.2
-unseen project,0.5,fix_all,500.0,500.0-500.0,0.0,0.0-0.0
-unseen project,0.5,rerun_all,68.8,8.1-94.7,2354.0,2111.2-2424.4
-unseen project,0.5,model,467.3,365.7-497.5,165.6,45.3-442.9
-unseen project,0.5,oracle,68.8,5.2-99.6,854.0,603.8-925.1
+"code, seen projects",0.1,fix_all,100.0,100.0-100.0,0.0,0.0-0.0
+"code, seen projects",0.1,rerun_all,13.8,1.1-18.8,2870.8,2820.0-2884.3
+"code, seen projects",0.1,model,19.0,9.7-55.3,362.7,180.7-582.7
+"code, seen projects",0.1,model_top,34.8,20.5-78.6,409.6,296.2-446.5
+"code, seen projects",0.1,oracle,13.8,1.6-19.6,170.8,123.3-184.5
+"code, seen projects",0.3,fix_all,300.0,300.0-300.0,0.0,0.0-0.0
+"code, seen projects",0.3,rerun_all,41.3,3.9-56.8,2612.4,2465.0-2653.9
+"code, seen projects",0.3,model,57.1,27.0-149.6,637.8,319.0-764.1
+"code, seen projects",0.3,model_top,104.5,62.1-236.1,626.0,286.3-737.4
+"code, seen projects",0.3,oracle,41.3,4.9-56.8,512.4,366.7-554.6
+"code, seen projects",0.5,fix_all,500.0,500.0-500.0,0.0,0.0-0.0
+"code, seen projects",0.5,rerun_all,68.8,5.2-99.6,2354.0,2103.8-2425.1
+"code, seen projects",0.5,model,95.1,43.1-274.9,912.9,416.3-1041.5
+"code, seen projects",0.5,model_top,174.2,106.0-394.2,842.4,279.5-1022.8
+"code, seen projects",0.5,oracle,68.8,6.1-97.1,854.0,608.7-922.5
+"code, unseen project",0.1,fix_all,100.0,100.0-100.0,0.0,0.0-0.0
+"code, unseen project",0.1,rerun_all,13.8,1.1-18.8,2870.8,2820.0-2884.3
+"code, unseen project",0.1,model,93.5,72.9-99.4,218.6,64.7-539.6
+"code, unseen project",0.1,model_top,69.1,64.8-89.0,335.2,283.7-348.3
+"code, unseen project",0.1,oracle,13.8,1.6-19.6,170.8,123.3-184.5
+"code, unseen project",0.3,fix_all,300.0,300.0-300.0,0.0,0.0-0.0
+"code, unseen project",0.3,rerun_all,41.3,3.9-56.8,2612.4,2465.0-2653.9
+"code, unseen project",0.3,model,280.4,218.1-298.5,192.1,55.0-472.7
+"code, unseen project",0.3,model_top,207.4,194.4-274.2,402.7,239.5-443.9
+"code, unseen project",0.3,oracle,41.3,4.9-56.8,512.4,366.7-554.6
+"code, unseen project",0.5,fix_all,500.0,500.0-500.0,0.0,0.0-0.0
+"code, unseen project",0.5,rerun_all,68.8,5.2-99.6,2354.0,2103.8-2425.1
+"code, unseen project",0.5,model,467.3,362.5-498.1,165.6,44.9-448.4
+"code, unseen project",0.5,model_top,345.7,324.9-448.2,470.3,212.7-537.0
+"code, unseen project",0.5,oracle,68.8,6.1-97.1,854.0,608.7-922.5
+"shared, unseen project",0.1,fix_all,100.0,100.0-100.0,0.0,0.0-0.0
+"shared, unseen project",0.1,rerun_all,13.8,1.1-18.8,2870.8,2820.0-2884.3
+"shared, unseen project",0.1,model,87.9,59.4-96.4,347.5,134.6-736.8
+"shared, unseen project",0.1,model_top,47.6,34.1-91.6,384.9,280.8-417.6
+"shared, unseen project",0.1,oracle,13.8,1.6-19.6,170.8,123.3-184.5
+"shared, unseen project",0.3,fix_all,300.0,300.0-300.0,0.0,0.0-0.0
+"shared, unseen project",0.3,rerun_all,41.3,3.9-56.8,2612.4,2465.0-2653.9
+"shared, unseen project",0.3,model,263.6,176.1-289.7,312.1,126.3-740.8
+"shared, unseen project",0.3,model_top,142.9,102.3-277.1,551.8,236.3-651.8
+"shared, unseen project",0.3,oracle,41.3,4.9-56.8,512.4,366.7-554.6
+"shared, unseen project",0.5,fix_all,500.0,500.0-500.0,0.0,0.0-0.0
+"shared, unseen project",0.5,rerun_all,68.8,5.2-99.6,2354.0,2103.8-2425.1
+"shared, unseen project",0.5,model,439.3,292.8-484.4,276.7,112.7-686.1
+"shared, unseen project",0.5,model_top,238.1,171.9-458.0,718.8,200.6-879.9
+"shared, unseen project",0.5,oracle,68.8,6.1-97.1,854.0,608.7-922.5
+"suite, unseen project",0.1,fix_all,100.0,100.0-100.0,0.0,0.0-0.0
+"suite, unseen project",0.1,rerun_all,13.8,1.1-18.8,2870.8,2820.0-2884.3
+"suite, unseen project",0.1,model,90.7,62.7-98.9,202.4,52.2-514.2
+"suite, unseen project",0.1,model_top,56.9,47.9-89.1,365.1,284.5-387.5
+"suite, unseen project",0.1,oracle,13.8,1.6-19.6,170.8,123.3-184.5
+"suite, unseen project",0.3,fix_all,300.0,300.0-300.0,0.0,0.0-0.0
+"suite, unseen project",0.3,rerun_all,41.3,3.9-56.8,2612.4,2465.0-2653.9
+"suite, unseen project",0.3,model,272.0,186.1-296.3,183.3,52.1-441.9
+"suite, unseen project",0.3,model_top,170.8,144.1-266.3,492.5,256.0-561.3
+"suite, unseen project",0.3,oracle,41.3,4.9-56.8,512.4,366.7-554.6
+"suite, unseen project",0.5,fix_all,500.0,500.0-500.0,0.0,0.0-0.0
+"suite, unseen project",0.5,rerun_all,68.8,5.2-99.6,2354.0,2103.8-2425.1
+"suite, unseen project",0.5,model,453.3,307.9-494.1,164.1,37.4-478.3
+"suite, unseen project",0.5,model_top,284.6,242.2-440.5,620.0,230.1-735.6
+"suite, unseen project",0.5,oracle,68.8,6.1-97.1,854.0,608.7-922.5

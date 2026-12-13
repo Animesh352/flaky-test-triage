@@ -17,13 +17,20 @@ import mlflow.sklearn
 import pandas as pd
 from mlflow import MlflowClient
 
-from .evaluate import bootstrap_ci, out_of_fold, point_metrics
+from .evaluate import bootstrap_ci, out_of_fold, per_project_pr_auc, point_metrics
 from .features import MODELS
 
 REGISTERED_NAME = "flaky-triage-code"
+# Served models and the registry name each one goes under. "code" is best on
+# projects the training data covers; "shared" holds up better on new ones.
+SERVED = {"code": REGISTERED_NAME, "shared": "flaky-triage-shared"}
 SCHEMES = ("stratified", "leave_project_out")
-# Our own transformer and tokenizer, which MLflow asks us to allow when loading.
-TRUSTED_TYPES = ["flaky_triage.features.CodeStats", "flaky_triage.features.tokenize"]
+# Types MLflow asks us to allow when loading: our own transformers and tokenizer,
+# and the tree internals of the gradient boosted model in "shared".
+TRUSTED_TYPES = ["flaky_triage.features.CodeStats", "flaky_triage.features.SharedTokens",
+                 "flaky_triage.features.tokenize",
+                 "sklearn.ensemble._hist_gradient_boosting.predictor.TreePredictor",
+                 "sklearn.utils._bunch.Bunch"]
 
 
 def load(path: str) -> pd.DataFrame:
@@ -49,6 +56,7 @@ def run(data: str, out_dir: str, tracking_uri: str, C: float) -> pd.DataFrame:
                 s = out_of_fold(partial(factory, C=C), df, scheme)
                 groups = df["repo"] if scheme == "leave_project_out" else None
                 m = point_metrics(y, s)
+                m["pr_auc_per_project"] = per_project_pr_auc(y, s, df["repo"])
                 ci = bootstrap_ci(y, s, groups=groups)
                 mlflow.log_metrics(m)
                 mlflow.log_metrics({f"{k}_ci_low": v[0] for k, v in ci.items()})
@@ -63,23 +71,26 @@ def run(data: str, out_dir: str, tracking_uri: str, C: float) -> pd.DataFrame:
     return table
 
 
-def register(data: str, tracking_uri: str, C: float) -> str:
-    """Fit the code model on all tests and register it as the served model."""
+def register(data: str, tracking_uri: str, C: float) -> dict[str, str]:
+    """Fit each served model on all tests and register it with the champion alias."""
     mlflow.set_tracking_uri(tracking_uri)
     mlflow.set_experiment("flaky-triage")
     df = load(data)
-    model = MODELS["code"](C=C)
-    with mlflow.start_run(run_name="code-final"):
-        mlflow.log_params({"model": "code", "C": C, "n_tests": len(df)})
-        model.fit(df, df["flaky"])
-        example = df[["source"]].head(2)
-        info = mlflow.sklearn.log_model(model, name="model", input_example=example,
-                                        registered_model_name=REGISTERED_NAME,
-                                        skops_trusted_types=TRUSTED_TYPES)
     client = MlflowClient()
-    version = max(int(v.version) for v in client.search_model_versions(f"name='{REGISTERED_NAME}'"))
-    client.set_registered_model_alias(REGISTERED_NAME, "champion", str(version))
-    return info.model_uri
+    uris = {}
+    for name, registered in SERVED.items():
+        model = MODELS[name](C=C)
+        with mlflow.start_run(run_name=f"{name}-final"):
+            mlflow.log_params({"model": name, "C": C, "n_tests": len(df)})
+            model.fit(df, df["flaky"])
+            example = df[["source"]].head(2)
+            info = mlflow.sklearn.log_model(model, name="model", input_example=example,
+                                            registered_model_name=registered,
+                                            skops_trusted_types=TRUSTED_TYPES)
+        version = max(int(v.version) for v in client.search_model_versions(f"name='{registered}'"))
+        client.set_registered_model_alias(registered, "champion", str(version))
+        uris[registered] = info.model_uri
+    return uris
 
 
 def main() -> None:
@@ -93,8 +104,7 @@ def main() -> None:
     if not args.skip_cv:
         table = run(args.data, args.out, args.tracking_uri, args.C)
         print(table.to_string(index=False))
-    uri = register(args.data, args.tracking_uri, args.C)
-    print(json.dumps({"registered": REGISTERED_NAME, "alias": "champion", "uri": uri}))
+    print(json.dumps(register(args.data, args.tracking_uri, args.C)))
 
 
 if __name__ == "__main__":
