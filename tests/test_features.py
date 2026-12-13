@@ -32,3 +32,25 @@ def test_code_model_fits_and_scores():
     model = code_model().fit(df, y)
     p = model.predict_proba(df)[:, 1]
     assert p[0] > p[1]
+
+
+def test_shared_tokens_drop_names_used_by_one_project():
+    from flaky_triage.features import SharedTokens
+    df = pd.DataFrame({
+        "repo": ["a", "b", "c"],
+        "source": ["void t() { Thread.sleep(1); fooWidget(); }",
+                   "void t() { Thread.sleep(2); }",
+                   "void t() { Thread.sleep(3); }"],
+    })
+    vocab = SharedTokens(min_projects=2).fit(df).vectorizer_.vocabulary_
+    assert "sleep" in vocab and "foowidget" not in vocab
+
+
+def test_project_rank_is_within_project():
+    from flaky_triage.features import ProjectRank
+    df = pd.DataFrame({"repo": ["a", "a", "b", "b"],
+                       "source": ["x", "x\nx\nx", "x\nx\nx\nx\nx", "x\nx\nx\nx\nx\nx\nx"]})
+    out = ProjectRank(metrics=False).fit_transform(df)
+    half = out.shape[1] // 2
+    # "lines" is the first stat; its rank is 0.5 then 1.0 in each project
+    assert list(out[:, half]) == [0.5, 1.0, 0.5, 1.0]
