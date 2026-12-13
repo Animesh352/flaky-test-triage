@@ -4,7 +4,7 @@
 
 When a test fails in CI, a coding agent (or a person) has to decide whether the failure is real or the test is flaky. Trying to fix a flaky test wastes a fix attempt, and rerunning every failure wastes CI time. This project trains a model that scores how likely a test is to be flaky, serves it through MCP so an agent can ask before it starts a fix, and measures what that saves.
 
-The short version: on projects it was trained on, the model gets almost all the benefit of rerunning every failure with a third of the reruns. On a project it has never seen, it catches too few flaky tests at the default threshold to help much. Both results are below with confidence intervals.
+The short version: on projects it was trained on, the model gets almost all the benefit of rerunning every failure with a third of the reruns. On a project it has never seen, the first model caught too few flaky tests to help much. A second model built for new codebases, with a per-project threshold, recovers about half of what rerunning everything would save, using about a quarter of the reruns. The numbers and their uncertainty are below.
 
 ```mermaid
 flowchart LR
@@ -34,6 +34,8 @@ mlflow ui --backend-store-uri sqlite:///mlflow.db
 - `code`: logistic regression on tokens from the test body plus counts of patterns linked to flakiness (sleeps, threads, network, time, randomness, files). It only needs the source, so it works on any Java test.
 - `metrics`: gradient boosted trees on FlakeFlagger's runtime and history features (coverage, execution time, code churn). These need FlakeFlagger's instrumentation to compute.
 - `combined`: tokens, code patterns and metrics together.
+- `shared`: built to carry over to new codebases. The logistic regression only keeps tokens used in at least 5 training projects, so names private to one codebase drop out, and it is averaged with gradient boosted trees on the code pattern counts. It only needs the source.
+- `suite`: `shared` plus FlakeFlagger's metrics, with each test's code stats and metrics also expressed as a percentile within its own project. It scores a whole test suite at once, so it needs the project's other tests and the instrumentation.
 
 ## Results so far
 
@@ -47,6 +49,14 @@ Each model is scored two ways. Stratified 5-fold CV mixes tests from all project
 | metrics | leave project out | 0.08 (0.03-0.20) | 0.69 | 0.12 |
 | combined | stratified | 0.76 (0.73-0.79) | 0.98 | 0.57 |
 | combined | leave project out | 0.10 (0.05-0.33) | 0.77 | 0.16 |
+| shared | stratified | 0.58 (0.54-0.61) | 0.96 | 0.49 |
+| shared | leave project out | 0.14 (0.07-0.34) | 0.79 | 0.18 |
+| suite | stratified | 0.72 (0.69-0.75) | 0.97 | 0.55 |
+| suite | leave project out | 0.21 (0.10-0.48) | 0.81 | 0.26 |
+
+### New projects
+
+The leave-project-out PR-AUC above pools every project's tests, so it also asks whether a score of 0.3 means the same thing in every codebase. Averaging PR-AUC within each project instead, against a chance level of 0.09, `code` scores 0.23, `shared` 0.23 and `suite` 0.29. So the models do rank a new project's tests better than chance, and much of what the pooled number punishes is that scores are not comparable across projects. `shared` gives up a lot on projects it has seen (0.58 against 0.76), so `code` stays the default and `shared` is registered separately for new codebases. The intervals for the leave-project-out rows still overlap, since 22 projects is not many.
 
 The chance level for PR-AUC is 0.037. Within a project the models are useful. On a new project they rank flaky tests better than chance but most of what they flag is not flaky, because much of the signal is project-specific vocabulary. In practice that means training on your own repository's rerun history, not shipping one global model. Full numbers are in `results/cv_metrics.csv`.
 
@@ -77,7 +87,7 @@ Client config:
 }
 ```
 
-`FLAKY_TRIAGE_MODEL_URI` can point at any MLflow model, including a saved model folder.
+`FLAKY_TRIAGE_MODEL_URI` can point at any MLflow model, including a saved model folder. For a codebase the training data does not cover, `models:/flaky-triage-shared@champion` is the better choice.
 
 ## Does it save fix attempts?
 
@@ -86,6 +96,7 @@ Client config:
 - `fix_all`: try a fix on every failure.
 - `rerun_all`: rerun once, fix only if it fails again.
 - `model`: rerun first only when the flaky score is at least 0.5.
+- `model_top`: rerun first when the score is in the top 10% of the test's own project. This uses no labels from the project, only how its tests score, so it works on a new codebase where a fixed threshold is miscalibrated.
 - `oracle`: rerun exactly the flaky failures.
 
 With 30% of failures coming from flaky tests and one rerun:
@@ -97,8 +108,10 @@ With 30% of failures coming from flaky tests and one rerun:
 | oracle | | 139 (54-163) | 300 |
 | model | seen projects | 150 (72-190) | 333 (183-395) |
 | model | unseen project | 284 (232-299) | 76 (21-209) |
+| model_top, `code` | unseen project | 246 (242-276) | 179 (96-197) |
+| model_top, `shared` | unseen project | 212 (193-279) | 258 (93-308) |
 
-One rerun does not clear every flaky failure, because the tests that fail most often in CI are the ones that fail most often on a rerun too. On projects it has seen, the model gets almost all of the benefit of rerunning everything with a third of the reruns, close to the oracle. On a new project at the default threshold it flags too little to matter. Lowering the threshold to 0.1 on unseen projects gives 160 wasted fixes for 533 reruns, about half the reruns of `rerun_all`, but that threshold was picked after looking at these numbers, so treat it as a guide (`results/threshold_sweep_k1.csv`). Results with three reruns are in `results/fix_attempts_k3.csv`.
+One rerun does not clear every flaky failure, because the tests that fail most often in CI are the ones that fail most often on a rerun too. On projects it has seen, the model gets almost all of the benefit of rerunning everything with a third of the reruns, close to the oracle. On a new project at the default threshold it flags too little to matter. With `shared` and the per-project top 10%, it avoids about half of the wasted fixes that rerunning everything avoids (88 of 161) with about a quarter of the reruns. The 10% was set before running the simulation. Most of the gain over the first model comes from the per-project threshold, and the intervals for the two models overlap. `suite` ranks better by PR-AUC but does slightly worse here (227 wasted), because the simulation weights flaky tests by how often they fail, and it is not the frequent failers that `suite` ranks better. Results with three reruns are in `results/fix_attempts_k3.csv`.
 
 ### End to end through MCP
 
