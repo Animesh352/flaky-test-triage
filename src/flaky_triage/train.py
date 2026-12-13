@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from functools import partial
 from pathlib import Path
 
 import mlflow
@@ -45,7 +46,7 @@ def run(data: str, out_dir: str, tracking_uri: str, C: float) -> pd.DataFrame:
             with mlflow.start_run(run_name=f"{name}-{scheme}"):
                 mlflow.log_params({"model": name, "scheme": scheme, "C": C,
                                    "n_tests": len(df), "n_flaky": int(y.sum())})
-                s = out_of_fold(lambda: factory(C=C), df, scheme)
+                s = out_of_fold(partial(factory, C=C), df, scheme)
                 groups = df["repo"] if scheme == "leave_project_out" else None
                 m = point_metrics(y, s)
                 ci = bootstrap_ci(y, s, groups=groups)
