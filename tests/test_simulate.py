@@ -48,3 +48,13 @@ def test_model_top_flags_top_share_of_each_project():
     c = expected_costs(df, "s", "model_top", threshold=0.5, flaky_share=1.0, k=1, top=0.1)
     fixed = expected_costs(df, "s", "model", threshold=0.5, flaky_share=1.0, k=1)
     assert c["wasted_fixes"] < fixed["wasted_fixes"]
+
+
+def test_top_share_recall_counts_flaky_tests_in_each_projects_top():
+    import numpy as np
+
+    from flaky_triage.cross_dataset import top_share_recall
+    y = np.array([1, 0, 0, 0, 0, 0, 0, 0, 0, 0] * 2)
+    s = np.r_[np.linspace(1, 0, 10), np.linspace(0, 1, 10)]
+    g = np.array(["a"] * 10 + ["b"] * 10)
+    assert top_share_recall(y, s, g, top=0.1) == 0.5

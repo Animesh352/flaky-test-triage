@@ -54,6 +54,17 @@ def per_project_pr_auc(y, s, groups) -> float:
     return float(np.mean(vals))
 
 
+def per_project_chance(y, groups, n: int = 200, seed: int = 0) -> float:
+    """What per_project_pr_auc gives for random scores.
+
+    For a project with only a few tests, a random ranking scores well above
+    the flaky share, so the share alone understates chance.
+    """
+    rng = np.random.default_rng(seed)
+    y = np.asarray(y)
+    return float(np.mean([per_project_pr_auc(y, rng.random(len(y)), groups) for _ in range(n)]))
+
+
 def bootstrap_ci(y, s, groups=None, n: int = 1000, seed: int = 0, threshold: float = 0.5):
     """95% intervals. With groups, resample whole projects (cluster bootstrap)."""
     rng = np.random.default_rng(seed)
