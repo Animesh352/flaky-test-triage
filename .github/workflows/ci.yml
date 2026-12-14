@@ -42,9 +42,10 @@ jobs:
       - name: Smoke test the served model
         run: |
           docker run --rm --entrypoint python flaky-triage -c "
-          from flaky_triage.predictor import Triage, load_model
-          t = Triage(load_model())
-          v = t.classify('@Test public void waits() throws Exception { Thread.sleep(500); assertTrue(server.isUp()); }')
+          from flaky_triage.predictor import Triage, load_model, load_setup_model
+          t = Triage(load_model(), setup_model=load_setup_model())
+          body = '@Test public void waits() throws Exception { Thread.sleep(500); assertTrue(server.isUp()); }'
+          v = t.classify(body, setup_source='@Before public void up() { server = new Server(8080); }')
           print(v.to_dict())
-          assert 0.0 <= v.flaky_probability <= 1.0
+          assert 0.0 <= v.flaky_probability <= 1.0 and v.model == 'code+setup'
           "
