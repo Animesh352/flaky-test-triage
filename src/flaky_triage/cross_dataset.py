@@ -12,7 +12,8 @@ import numpy as np
 import pandas as pd
 
 from .evaluate import bootstrap_ci, per_project_chance, per_project_pr_auc, point_metrics
-from .features import MODELS
+from .features import MODELS, setup_model
+from .setup_eval import paired_gain
 from .train import load
 
 
@@ -49,15 +50,30 @@ def main() -> None:
     # One project has 336 of the 580 flaky tests, so results are also shown without it.
     biggest = test.groupby("repo")["flaky"].sum().idxmax()
     rows = []
-    for name in ("code", "shared"):
-        model = MODELS[name]().fit(train, train["flaky"])
-        s = model.predict_proba(test[["source"]].assign(repo=test["repo"]))[:, 1]
+    # The setup-code comparison trains both sides on the FlakeFlagger tests whose
+    # class setup code was found (see setup_eval.py for why).
+    with_setup = train[train["context"].notna()] if "context" in train else train.iloc[:0]
+    variants = [("code", MODELS["code"], train), ("shared", MODELS["shared"], train)]
+    if "context" in test and len(with_setup):
+        variants += [("code, setup-found training tests", MODELS["code"], with_setup),
+                     ("code+setup", setup_model, with_setup)]
+    scores = {}
+    for name, factory, fit_on in variants:
+        model = factory().fit(fit_on, fit_on["flaky"])
+        cols = ["source", "context"] if name == "code+setup" else ["source"]
+        s = scores[name] = model.predict_proba(test[cols].assign(repo=test["repo"]))[:, 1]
         for subset, mask in (("all", np.ones(len(test), bool)),
                              (f"without {biggest}", (test["repo"] != biggest).to_numpy())):
-            row = {"model": name, "subset": subset,
-                   **summarize(test["flaky"].to_numpy()[mask], s[mask], test["repo"].to_numpy()[mask])}
+            y, groups = test["flaky"].to_numpy()[mask], test["repo"].to_numpy()[mask]
+            row = {"model": name, "subset": subset, **summarize(y, s[mask], groups)}
+            if name == "code+setup":
+                base = scores["code, setup-found training tests"][mask]
+                gain = paired_gain(y, base, s[mask], groups)
+                row["gain_ci"] = "{:+.3f} to {:+.3f}".format(*gain["pooled"])
+                row["gain_per_project_ci"] = "{:+.3f} to {:+.3f}".format(*gain["per_project"])
             rows.append(row)
-            with mlflow.start_run(run_name=f"cross-idoft-{name}-{'all' if subset == 'all' else 'trimmed'}"):
+            tag = "code-same-tests" if name.startswith("code,") else name.replace("+", "-")
+            with mlflow.start_run(run_name=f"cross-idoft-{tag}-{'all' if subset == 'all' else 'trimmed'}"):
                 mlflow.log_params({"model": name, "train": "FlakeFlagger", "test": "IDoFT NOD",
                                    "subset": subset})
                 mlflow.log_metrics({k: v for k, v in row.items() if isinstance(v, (int, float))})
