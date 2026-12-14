@@ -4,7 +4,7 @@
 
 When a test fails in CI, a coding agent (or a person) has to decide whether the failure is real or the test is flaky. Trying to fix a flaky test wastes a fix attempt, and rerunning every failure wastes CI time. This project trains a model that scores how likely a test is to be flaky, serves it through MCP so an agent can ask before it starts a fix, and measures what that saves.
 
-The short version: on projects it was trained on, the model gets almost all the benefit of rerunning every failure with a third of the reruns. On a project it has never seen, the first model caught too few flaky tests to help much. A second model built for new codebases, with a per-project threshold, recovers about half of what rerunning everything would save, using about a quarter of the reruns. On a second dataset from different projects, the models rank tests only modestly better than chance. The numbers and their uncertainty are below.
+The short version: on projects it was trained on, the model gets almost all the benefit of rerunning every failure with a third of the reruns. On a project it has never seen, the first model caught too few flaky tests to help much. A second model built for new codebases, with a per-project threshold, recovers about half of what rerunning everything would save, using about a quarter of the reruns. On a second dataset from different projects, the models rank tests only modestly better than chance. Adding each test class's setup code helps on both datasets, though on the second one the gain is not yet clear of noise. The numbers and their uncertainty are below.
 
 ```mermaid
 flowchart LR
@@ -136,7 +136,35 @@ That gives 11,167 tests from 44 projects, 580 of them flaky. IDoFT only lists fl
 | shared | all 44 | 0.06 (0.05) | 0.54 (0.41-0.73) | 0.31 (0.22) | 12% |
 | shared | without the largest | 0.03 (0.02) | 0.55 (0.38-0.75) | 0.30 (0.21) | 14% |
 
-The models carry over weakly. Pooled across projects they are close to chance, and the ROC-AUC intervals include 0.5. Within each project they rank flaky tests above chance (0.30 against about 0.21, where 95% of random rankings stay under about 0.27), but a reviewer would rightly call that a small effect. `shared` does no better than `code` here, unlike on FlakeFlagger's own projects. Two likely reasons: the cause is often outside the test method (the largest project's tests talk to a Redis-compatible server set up in a shared base class, which a model that reads only the method cannot see), and IDoFT's non-flaky labels are less certain than FlakeFlagger's 10,000 reruns. The practical reading is that a flakiness model needs some labeled history from the codebase it serves, and on a fresh codebase rerun history is the stronger signal.
+The models carry over weakly. Pooled across projects they are close to chance, and the ROC-AUC intervals include 0.5. Within each project they rank flaky tests above chance (0.30 against about 0.21, where 95% of random rankings stay under about 0.27), but a reviewer would rightly call that a small effect. `shared` does no better than `code` here, unlike on FlakeFlagger's own projects. Two likely reasons: the cause is often outside the test method (the largest project's tests talk to a Redis-compatible server set up in a shared base class, which a model that reads only the method cannot see), and IDoFT's non-flaky labels are less certain than FlakeFlagger's 10,000 reruns. The next section tests the first reason. The practical reading is that a flakiness model needs some labeled history from the codebase it serves, and on a fresh codebase rerun history is the stronger signal.
+
+## Setup code
+
+A test's flakiness often comes from code around it: a `setUp` method that starts a server, a field holding a shared client, or a base class that opens a database connection. FlakeFlagger only ships test method bodies, so `python -m flaky_triage.context` fetches each project at the commit its tests came from (the commits are in `scripts/flakeflagger_commits.csv`) and collects, for each test class, its annotations, fields, initializers, and setup and teardown methods, plus the same from up to three base classes in the repository. The `code+setup` model is `code` with tokens and pattern counts from that setup code added.
+
+```bash
+python -m flaky_triage.context          # adds a context column to data/tests.csv.gz
+python -m flaky_triage.setup_eval       # results/setup_code.csv
+python -m flaky_triage.context --data data/idoft_tests.csv.gz \
+    --idoft-list data/raw/idoft/pr-data.csv --work data/raw/idoft-projects
+python -m flaky_triage.cross_dataset    # adds code+setup rows to the IDoFT results
+```
+
+Setup code was found for 91% of the tests but only 75% of the flaky ones, so whether it was found is itself linked to the label. To keep that from leaking in, both models below are trained and scored only on the 19,777 tests (608 flaky) where it was found. Intervals resample whole projects. The gain column is a paired interval for `code+setup` minus `code`.
+
+| Check | Measure | code | code+setup | Gain (95% interval) |
+|---|---|---|---|---|
+| Mixed projects (stratified) | PR-AUC | 0.69 | 0.76 | +0.01 to +0.13 |
+| Mixed projects (stratified) | PR-AUC within each project | 0.49 | 0.55 | +0.02 to +0.10 |
+| New project (leave one out) | PR-AUC | 0.09 | 0.10 | -0.02 to +0.11 |
+| New project (leave one out) | PR-AUC within each project (random 0.10) | 0.22 | 0.28 | +0.01 to +0.12 |
+| IDoFT, all 44 projects | PR-AUC (chance 0.05) | 0.06 | 0.16 | 0.00 to +0.37 |
+| IDoFT, all 44 projects | ROC-AUC | 0.54 | 0.80 | |
+| IDoFT, without the largest | PR-AUC (chance 0.02) | 0.03 | 0.06 | -0.001 to +0.27 |
+| IDoFT, without the largest | ROC-AUC | 0.58 | 0.69 | |
+| IDoFT, without the largest | PR-AUC within each project (random 0.20) | 0.30 | 0.34 | -0.02 to +0.11 |
+
+Setup code helps, and it is the first change in this project that improves results on both datasets. The gains that clear zero are on FlakeFlagger: about 0.06 PR-AUC within each project, both for projects the model has seen and for one it has not. On IDoFT every number moves the right way, and ROC-AUC goes from close to chance to clearly above it, but with 44 projects the intervals on the gain still touch zero, so that part is a promising result rather than a settled one. The `code` rows here are trained on the same tests as `code+setup`, which is why they differ slightly from the tables above. The served models do not use setup code yet, because the MCP tool takes only the test body.
 
 ## Docker
 
