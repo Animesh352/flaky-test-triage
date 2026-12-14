@@ -18,16 +18,19 @@ import pandas as pd
 from mlflow import MlflowClient
 
 from .evaluate import bootstrap_ci, out_of_fold, per_project_pr_auc, point_metrics
-from .features import MODELS
+from .features import MODELS, setup_model
 
 REGISTERED_NAME = "flaky-triage-code"
 # Served models and the registry name each one goes under. "code" is best on
 # projects the training data covers; "shared" holds up better on new ones.
 SERVED = {"code": REGISTERED_NAME, "shared": "flaky-triage-shared"}
+# Used by the MCP server when it can read the test class's setup code.
+SETUP_REGISTERED_NAME = "flaky-triage-setup"
 SCHEMES = ("stratified", "leave_project_out")
 # Types MLflow asks us to allow when loading: our own transformers and tokenizer,
 # and the tree internals of the gradient boosted model in "shared".
 TRUSTED_TYPES = ["flaky_triage.features.CodeStats", "flaky_triage.features.SharedTokens",
+                 "flaky_triage.features.FillMissing",
                  "flaky_triage.features.tokenize",
                  "sklearn.ensemble._hist_gradient_boosting.predictor.TreePredictor",
                  "sklearn.utils._bunch.Bunch"]
@@ -78,12 +81,17 @@ def register(data: str, tracking_uri: str, C: float) -> dict[str, str]:
     df = load(data)
     client = MlflowClient()
     uris = {}
-    for name, registered in SERVED.items():
-        model = MODELS[name](C=C)
-        with mlflow.start_run(run_name=f"{name}-final"):
-            mlflow.log_params({"model": name, "C": C, "n_tests": len(df)})
-            model.fit(df, df["flaky"])
-            example = df[["source"]].head(2)
+    jobs = [(name, registered, MODELS[name], df, ["source"]) for name, registered in SERVED.items()]
+    if "context" in df:
+        # Trained only on tests whose setup code was found; see setup_eval.py.
+        found = df[df["context"].notna()]
+        jobs.append(("code+setup", SETUP_REGISTERED_NAME, setup_model, found, ["source", "context"]))
+    for name, registered, factory, subset, columns in jobs:
+        model = factory(C=C)
+        with mlflow.start_run(run_name=f"{name.replace('+', '-')}-final"):
+            mlflow.log_params({"model": name, "C": C, "n_tests": len(subset)})
+            model.fit(subset, subset["flaky"])
+            example = subset[columns].head(2)
             info = mlflow.sklearn.log_model(model, name="model", input_example=example,
                                             registered_model_name=registered,
                                             skops_trusted_types=TRUSTED_TYPES)
