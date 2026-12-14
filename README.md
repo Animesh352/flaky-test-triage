@@ -11,8 +11,10 @@ flowchart LR
     A[FlakeFlagger data] --> B[Feature and token pipeline]
     B --> C[Cross-validation runs]
     C --> D[(MLflow tracking and registry)]
-    D -->|champion alias| E[MCP server]
-    F[Coding agent] -->|classify_failure| E
+    H[Project checkouts] -->|setup methods, fields, base classes| B
+    D -->|champion aliases| E[MCP server]
+    F[Coding agent] -->|classify_failure with test_file| E
+    E -->|reads setup code| I[Agent checkout]
     E -->|rerun or investigate| F
     C --> G[Fix-attempt simulation]
 ```
@@ -64,10 +66,12 @@ The served model is `code`, trained on all tests and registered in MLflow as `fl
 
 ## Using it from an agent
 
-The MCP server exposes two tools. `classify_failure` takes the body of a failing test, and optionally its recent results on the same commit, and returns a flaky probability, a recommendation (`rerun` or `investigate`), a reason, and the flakiness-related patterns it found in the code. If the test both passed and failed on the same commit it is flaky by definition and the model is skipped. `model_info` reports the model and threshold in use.
+The MCP server exposes two tools. `classify_failure` takes the body of a failing test, and optionally its recent results on the same commit, and returns a flaky probability, a recommendation (`rerun` or `investigate`), a reason, the flakiness-related patterns it found, and which model scored it. If the test both passed and failed on the same commit it is flaky by definition and the model is skipped. `model_info` reports the models and threshold in use.
+
+An agent can also pass `test_file`, the path to the test's `.java` file in its checkout. The server then reads the class's setup methods, fields and initializers, follows base classes it can find in the same repository (up to three levels), and scores the test with the `code+setup` model (see [Setup code](#setup-code)). Patterns found in the setup code come back marked `setup:`, such as `setup:network`. An agent that already has the setup code can pass it as `setup_source` instead. If no setup code is found, the file cannot be read, or the setup model is not registered, the body-only `code` model is used and the response says `"model": "code"`.
 
 ```bash
-python -m flaky_triage.mcp_server     # stdio; loads models:/flaky-triage-code@champion
+python -m flaky_triage.mcp_server     # stdio; loads flaky-triage-code and flaky-triage-setup @champion
 ```
 
 Client config:
@@ -87,7 +91,7 @@ Client config:
 }
 ```
 
-`FLAKY_TRIAGE_MODEL_URI` can point at any MLflow model, including a saved model folder. For a codebase the training data does not cover, `models:/flaky-triage-shared@champion` is the better choice.
+`FLAKY_TRIAGE_MODEL_URI` and `FLAKY_TRIAGE_SETUP_MODEL_URI` can point at any MLflow model, including a saved model folder. For a codebase the training data does not cover, `models:/flaky-triage-shared@champion` is the better choice.
 
 ## Does it save fix attempts?
 
@@ -164,18 +168,18 @@ Setup code was found for 91% of the tests but only 75% of the flaky ones, so whe
 | IDoFT, without the largest | ROC-AUC | 0.58 | 0.69 | |
 | IDoFT, without the largest | PR-AUC within each project (random 0.20) | 0.30 | 0.34 | -0.02 to +0.11 |
 
-Setup code helps, and it is the first change in this project that improves results on both datasets. The gains that clear zero are on FlakeFlagger: about 0.06 PR-AUC within each project, both for projects the model has seen and for one it has not. On IDoFT every number moves the right way, and ROC-AUC goes from close to chance to clearly above it, but with 44 projects the intervals on the gain still touch zero, so that part is a promising result rather than a settled one. The `code` rows here are trained on the same tests as `code+setup`, which is why they differ slightly from the tables above. The served models do not use setup code yet, because the MCP tool takes only the test body.
+Setup code helps, and it is the first change in this project that improves results on both datasets. The gains that clear zero are on FlakeFlagger: about 0.06 PR-AUC within each project, both for projects the model has seen and for one it has not. On IDoFT every number moves the right way, and ROC-AUC goes from close to chance to clearly above it, but with 44 projects the intervals on the gain still touch zero, so that part is a promising result rather than a settled one. The `code` rows here are trained on the same tests as `code+setup`, which is why they differ slightly from the tables above. `python -m flaky_triage.train` registers this model as `flaky-triage-setup`, trained on the tests where setup code was found, and the MCP server uses it when an agent passes the test's file.
 
 ## Docker
 
-The image downloads the pinned data, trains and registers the model at build time, and runs the MCP server over stdio.
+The image downloads the pinned data, fetches the test classes it needs from each project for the setup code, trains and registers the models at build time, and runs the MCP server over stdio. To let it read `test_file` paths, mount the checkout at the same path, for example `docker run -i --rm -v "$PWD:$PWD:ro" flaky-triage`.
 
 ```bash
 docker build -t flaky-triage .
 docker run -i --rm flaky-triage
 ```
 
-For an MCP client, use `docker` as the command with `["run", "-i", "--rm", "flaky-triage"]` as the arguments. CI builds the image on every push and checks that it returns a score for a sample test.
+For an MCP client, use `docker` as the command with `["run", "-i", "--rm", "flaky-triage"]` as the arguments. CI builds the image on every push and checks that the setup-code model scores a sample test.
 
 ## License
 
