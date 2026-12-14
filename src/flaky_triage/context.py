@@ -157,14 +157,15 @@ def contexts(repo: Repo, classes: list[str]) -> dict[str, str]:
     return {c: "".join(info[p].context for p in links) for c, links in chain.items()}
 
 
-def add_context(df: pd.DataFrame, commits: pd.DataFrame, work: Path) -> pd.DataFrame:
+def add_context(df: pd.DataFrame, commits: pd.DataFrame, work: Path,
+                folder: str | None = None) -> pd.DataFrame:
     df = df.copy()
     df["cls"] = df["test_id"].str.split("#").str[0].str.split("$").str[0]
     found = {}
     for row in commits.itertuples():
         classes = sorted(df.loc[df["repo"] == row.repo, "cls"].unique())
         try:
-            repo = Repo(work / row.repo, row.url, row.sha)
+            repo = Repo(work / (folder or row.repo), row.url, row.sha)
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
             print(f"skip {row.repo}: {e}")
             continue
@@ -175,13 +176,43 @@ def add_context(df: pd.DataFrame, commits: pd.DataFrame, work: Path) -> pd.DataF
     return df.drop(columns="cls")
 
 
+def idoft_commits(list_path: Path, df: pd.DataFrame) -> pd.DataFrame:
+    """The IDoFT commits each project's tests were taken from, in the order build() read them."""
+    from .idoft import load_list
+    d = load_list(list_path)
+    d = d[d["repo"].isin(set(df["repo"]))]
+    return d.drop_duplicates(["url", "sha"])[["repo", "url", "sha"]]
+
+
+def add_idoft_context(df: pd.DataFrame, list_path: Path, work: Path) -> pd.DataFrame:
+    """Same as add_context, reusing the IDoFT checkouts (one folder per commit).
+
+    A project can appear at several commits. Each class takes its context from the
+    first commit where the class is found.
+    """
+    parts = []
+    for row in idoft_commits(list_path, df).itertuples():
+        one = pd.DataFrame([{"repo": row.repo, "url": row.url, "sha": row.sha}])
+        sub = work / row.repo
+        parts.append(add_context(df[df["repo"] == row.repo], one, sub, folder=row.sha[:12]))
+    out = pd.concat(parts)
+    found_first = out["context"].isna().to_numpy().argsort(kind="stable")
+    out = out.iloc[found_first].drop_duplicates(["repo", "test_id"])
+    return df.merge(out[["repo", "test_id", "context"]], on=["repo", "test_id"], how="left")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", default="data/tests.csv.gz")
     ap.add_argument("--commits", default="scripts/flakeflagger_commits.csv")
     ap.add_argument("--work", default="data/raw/ff-projects")
+    ap.add_argument("--idoft-list", help="pr-data.csv; when given, --data is the IDoFT test set")
     args = ap.parse_args()
-    df = add_context(pd.read_csv(args.data), pd.read_csv(args.commits), Path(args.work))
+    if args.idoft_list:
+        df = pd.read_csv(args.data).drop(columns="context", errors="ignore")
+        df = add_idoft_context(df, Path(args.idoft_list), Path(args.work))
+    else:
+        df = add_context(pd.read_csv(args.data), pd.read_csv(args.commits), Path(args.work))
     df.to_csv(args.data, index=False)
     print(f"context found for {df['context'].notna().sum()} of {len(df)} tests")
 
