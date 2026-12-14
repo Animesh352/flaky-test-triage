@@ -4,7 +4,7 @@
 
 When a test fails in CI, a coding agent (or a person) has to decide whether the failure is real or the test is flaky. Trying to fix a flaky test wastes a fix attempt, and rerunning every failure wastes CI time. This project trains a model that scores how likely a test is to be flaky, serves it through MCP so an agent can ask before it starts a fix, and measures what that saves.
 
-The short version: on projects it was trained on, the model gets almost all the benefit of rerunning every failure with a third of the reruns. On a project it has never seen, the first model caught too few flaky tests to help much. A second model built for new codebases, with a per-project threshold, recovers about half of what rerunning everything would save, using about a quarter of the reruns. The numbers and their uncertainty are below.
+The short version: on projects it was trained on, the model gets almost all the benefit of rerunning every failure with a third of the reruns. On a project it has never seen, the first model caught too few flaky tests to help much. A second model built for new codebases, with a per-project threshold, recovers about half of what rerunning everything would save, using about a quarter of the reruns. On a second dataset from different projects, the models rank tests only modestly better than chance. The numbers and their uncertainty are below.
 
 ```mermaid
 flowchart LR
@@ -56,7 +56,7 @@ Each model is scored two ways. Stratified 5-fold CV mixes tests from all project
 
 ### New projects
 
-The leave-project-out PR-AUC above pools every project's tests, so it also asks whether a score of 0.3 means the same thing in every codebase. Averaging PR-AUC within each project instead, against a chance level of 0.09, `code` scores 0.23, `shared` 0.23 and `suite` 0.29. So the models do rank a new project's tests better than chance, and much of what the pooled number punishes is that scores are not comparable across projects. `shared` gives up a lot on projects it has seen (0.58 against 0.76), so `code` stays the default and `shared` is registered separately for new codebases. The intervals for the leave-project-out rows still overlap, since 22 projects is not many.
+The leave-project-out PR-AUC above pools every project's tests, so it also asks whether a score of 0.3 means the same thing in every codebase. Averaging PR-AUC within each project instead, against 0.11 for random scores (higher than the 0.09 flaky share, because small projects with few flaky tests give random rankings a head start), `code` scores 0.23, `shared` 0.23 and `suite` 0.29. So the models do rank a new project's tests better than chance, and much of what the pooled number punishes is that scores are not comparable across projects. `shared` gives up a lot on projects it has seen (0.58 against 0.76), so `code` stays the default and `shared` is registered separately for new codebases. The intervals for the leave-project-out rows still overlap, since 22 projects is not many.
 
 The chance level for PR-AUC is 0.037. Within a project the models are useful. On a new project they rank flaky tests better than chance but most of what they flag is not flaky, because much of the signal is project-specific vocabulary. In practice that means training on your own repository's rerun history, not shipping one global model. Full numbers are in `results/cv_metrics.csv`.
 
@@ -116,6 +116,27 @@ One rerun does not clear every flaky failure, because the tests that fail most o
 ### End to end through MCP
 
 `python -m flaky_triage.agent_replay` trains the code model without spring-boot, serves it with the real MCP server over stdio, and replays 500 sampled spring-boot failures, calling `classify_failure` for each one. It wasted 135 fix attempts with 3 reruns, against 64 wasted with 500 reruns for `rerun_all`. That matches the unseen-project result above. Tool latency was 7 ms at the median. The run is logged to MLflow as `agent-replay-spring-projects-spring-boot`.
+
+## A second dataset
+
+To check that the results are not specific to FlakeFlagger, `code` and `shared` were trained on all of FlakeFlagger and scored on [IDoFT](https://mir.cs.illinois.edu/flakytests), the International Dataset of Flaky Tests, which includes the tests found by iDFlakies. Only NOD tests are used (they pass and fail on the same code in the same order, which is what FlakeFlagger's reruns label). Projects FlakeFlagger covers are left out, and test bodies are fetched from each project at the commit where the flaky test was found.
+
+```bash
+bash scripts/download_idoft.sh
+python -m flaky_triage.idoft            # builds data/idoft_tests.csv.gz
+python -m flaky_triage.cross_dataset    # results/cross_dataset_idoft.csv
+```
+
+That gives 11,167 tests from 44 projects, 580 of them flaky. IDoFT only lists flaky tests, so every other test in the same modules counts as not flaky, and some of those may be flaky without anyone having caught it. One project (alibabacloud-tairjedis-sdk) has 336 of the flaky tests, so results are also shown without it.
+
+| Model | Projects | PR-AUC (chance) | ROC-AUC | PR-AUC within each project (random) | Flaky tests in project's top 10% |
+|---|---|---|---|---|---|
+| code | all 44 | 0.06 (0.05) | 0.54 (0.40-0.76) | 0.31 (0.22) | 14% |
+| code | without the largest | 0.03 (0.02) | 0.59 (0.35-0.80) | 0.30 (0.20) | 17% |
+| shared | all 44 | 0.06 (0.05) | 0.54 (0.41-0.73) | 0.31 (0.22) | 12% |
+| shared | without the largest | 0.03 (0.02) | 0.55 (0.38-0.75) | 0.30 (0.21) | 14% |
+
+The models carry over weakly. Pooled across projects they are close to chance, and the ROC-AUC intervals include 0.5. Within each project they rank flaky tests above chance (0.30 against about 0.21, where 95% of random rankings stay under about 0.27), but a reviewer would rightly call that a small effect. `shared` does no better than `code` here, unlike on FlakeFlagger's own projects. Two likely reasons: the cause is often outside the test method (the largest project's tests talk to a Redis-compatible server set up in a shared base class, which a model that reads only the method cannot see), and IDoFT's non-flaky labels are less certain than FlakeFlagger's 10,000 reruns. The practical reading is that a flakiness model needs some labeled history from the codebase it serves, and on a fresh codebase rerun history is the stronger signal.
 
 ## Docker
 
