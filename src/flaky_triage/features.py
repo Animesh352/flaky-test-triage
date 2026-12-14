@@ -82,6 +82,35 @@ def code_model(C: float = 1.0) -> Pipeline:
     return Pipeline([("features", feats), ("clf", clf)])
 
 
+class FillMissing(BaseEstimator, TransformerMixin):
+    """Turn a missing text column into empty strings."""
+
+    def fit(self, X, y=None):
+        return self
+
+    def transform(self, X):
+        return pd.Series(np.asarray(X).ravel()).fillna("").astype(str)
+
+
+def setup_model(C: float = 1.0) -> Pipeline:
+    """The code model plus the test class's setup and fixture code (the "context" column).
+
+    Context is the class's setUp/@Before methods, fields and initializers, and the
+    same from its base classes. A missing context is treated as empty.
+    """
+    def text():
+        return TfidfVectorizer(tokenizer=tokenize, lowercase=False, token_pattern=None,
+                               min_df=3, max_features=20000, sublinear_tf=True)
+    feats = ColumnTransformer([
+        ("tokens", text(), "source"),
+        ("signals", make_pipeline(CodeStats(), StandardScaler()), "source"),
+        ("setup_tokens", make_pipeline(FillMissing(), text()), "context"),
+        ("setup_signals", make_pipeline(FillMissing(), CodeStats(), StandardScaler()), "context"),
+    ])
+    clf = LogisticRegression(C=C, class_weight="balanced", max_iter=3000)
+    return Pipeline([("features", feats), ("clf", clf)])
+
+
 def metrics_model(C: float = 1.0) -> Pipeline:
     """Gradient boosted trees on FlakeFlagger's static and dynamic test metrics.
 

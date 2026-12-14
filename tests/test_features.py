@@ -1,6 +1,6 @@
 import pandas as pd
 
-from flaky_triage.features import code_model, code_stats, tokenize
+from flaky_triage.features import code_model, code_stats, setup_model, tokenize
 
 FLAKY_LIKE = """public void testTimeout() {
   server.start();
@@ -54,3 +54,14 @@ def test_project_rank_is_within_project():
     half = out.shape[1] // 2
     # "lines" is the first stat; its rank is 0.5 then 1.0 in each project
     assert list(out[:, half]) == [0.5, 1.0, 0.5, 1.0]
+
+
+def test_setup_model_handles_missing_setup_code():
+    df = pd.DataFrame({
+        "source": ["void a() { Thread.sleep(50); }", "void b() { assertEquals(1, 1); }"] * 6,
+        "context": ["server = new Server(port);", None] * 6,
+        "flaky": [1, 0] * 6,
+    })
+    model = setup_model().fit(df, df["flaky"])
+    p = model.predict_proba(df.drop(columns="flaky"))[:, 1]
+    assert p[0] > p[1]
