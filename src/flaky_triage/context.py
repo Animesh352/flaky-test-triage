@@ -131,6 +131,48 @@ class Repo:
         return {p: (self.path / p).read_text(errors="replace") for p in paths if (self.path / p).exists()}
 
 
+class LocalRepo:
+    """A source tree already on disk, such as the checkout a coding agent is working in."""
+
+    def __init__(self, root: Path):
+        self.root = Path(root)
+        self.by_suffix: dict[str, list[str]] = {}
+        for f in self.root.rglob("*.java"):
+            rel = f.relative_to(self.root).as_posix()
+            if "/java/" in "/" + rel:
+                self.by_suffix.setdefault(("/" + rel).split("/java/", 1)[1], []).append(rel)
+
+    find = Repo.find
+
+    def read(self, paths: list[str]) -> dict[str, str]:
+        return {p: (self.root / p).read_text(errors="replace") for p in paths if p}
+
+
+def _repo_root(test_file: Path, package: str) -> Path:
+    """The enclosing git checkout, or failing that the source folder the package starts in."""
+    for parent in test_file.parents:
+        if (parent / ".git").exists():
+            return parent
+    up = len(package.split(".")) if package else 0
+    return test_file.parents[up]
+
+
+def local_context(test_file: str | Path, repo_root: str | Path | None = None) -> str:
+    """Setup context for the class in test_file, following base classes found under the repo root."""
+    test_file = Path(test_file).resolve()
+    if test_file.suffix != ".java" or not test_file.is_file():
+        raise ValueError(f"not a Java file: {test_file}")
+    info = parse_class(test_file.read_text(errors="replace"))
+    root = Path(repo_root).resolve() if repo_root else _repo_root(test_file, info.package)
+    repo = LocalRepo(root)
+    qualified = f"{info.package}.{test_file.stem}" if info.package else test_file.stem
+    rel = test_file.relative_to(root).as_posix() if test_file.is_relative_to(root) else None
+    if rel is None:
+        return info.context
+    repo.by_suffix.setdefault(qualified.replace(".", "/") + ".java", []).insert(0, rel)
+    return contexts(repo, [qualified]).get(qualified, info.context)
+
+
 def contexts(repo: Repo, classes: list[str]) -> dict[str, str]:
     """Map each fully qualified test class to its setup context."""
     paths = {c: repo.find(c) for c in classes}

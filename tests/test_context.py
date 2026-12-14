@@ -38,3 +38,21 @@ def test_parse_class_resolves_superclass_import():
     assert info.superclass == "BaseIT"
     assert info.imports["BaseIT"] == "x.y.BaseIT"
     assert info.package == "a.b"
+
+
+def test_local_context_follows_base_class_in_checkout(tmp_path):
+    from flaky_triage.context import local_context
+
+    (tmp_path / ".git").mkdir()
+    pkg = tmp_path / "core/src/test/java/a/b"
+    pkg.mkdir(parents=True)
+    (pkg / "FooTest.java").write_text(
+        "package a.b;\npublic class FooTest extends BaseIT {\n"
+        "  @Before public void up() { client = connect(); }\n"
+        "  @Test public void t() { client.get(); }\n}\n")
+    (pkg / "BaseIT.java").write_text(
+        "package a.b;\npublic abstract class BaseIT {\n"
+        "  @BeforeClass public static void start() { redis = new RedisServer(6379); }\n}\n")
+    ctx = local_context(pkg / "FooTest.java")
+    assert "client = connect()" in ctx and "new RedisServer(6379)" in ctx
+    assert "client.get()" not in ctx
