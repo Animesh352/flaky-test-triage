@@ -2,9 +2,14 @@
 
 [![CI](https://github.com/Animesh352/flaky-test-triage/actions/workflows/ci.yml/badge.svg)](https://github.com/Animesh352/flaky-test-triage/actions/workflows/ci.yml)
 
-When a test fails in CI, a coding agent (or a person) has to decide whether the failure is real or the test is flaky. Trying to fix a flaky test wastes a fix attempt, and rerunning every failure wastes CI time. This project trains a model that scores how likely a test is to be flaky, serves it through MCP so an agent can ask before it starts a fix, and measures what that saves.
+Predicts whether a failing Java test is flaky, so a coding agent can rerun it before spending time on a fix. Models are tracked and registered in MLflow and served to agents through an MCP server.
 
-The short version: on projects it was trained on, the model gets almost all the benefit of rerunning every failure with a third of the reruns. On a project it has never seen, the first model caught too few flaky tests to help much. A second model built for new codebases, with a per-project threshold, recovers about half of what rerunning everything would save, using about a quarter of the reruns. On a second dataset from different projects, the models rank tests only modestly better than chance. Adding each test class's setup code helps on both datasets, though on the second one the gain is not yet clear of noise. The numbers and their uncertainty are below.
+## Results at a glance
+
+- On projects in the training data, the model gets close to the benefit of rerunning every failure with a third of the reruns.
+- On a project the model has never seen, a fixed 0.5 threshold flags too few tests to help. The `shared` model with a per-project top 10% threshold avoids about half the wasted fixes that rerunning everything avoids, with about a quarter of the reruns.
+- On a second dataset (IDoFT), the models rank tests only slightly better than chance.
+- Adding the test class's setup code (`setUp` methods, fields, base classes) improves results on both datasets. The IDoFT gain is not yet statistically clear.
 
 ```mermaid
 flowchart LR
@@ -19,29 +24,42 @@ flowchart LR
     C --> G[Fix-attempt simulation]
 ```
 
-## Data
-
-[FlakeFlagger](https://github.com/AlshammariA/FlakeFlagger) (Alshammari et al., ICSE 2021, BSD 3-Clause). The authors reran the test suites of 24 Java projects 10,000 times and labeled a test flaky if it both passed and failed. After joining their feature table, rerun results and test bodies, the dataset here has 22,179 tests from 23 projects, 810 of them flaky. Models are scored on the 21,690 tests whose source code is included (3.7% flaky).
+## Quick start
 
 ```bash
 pip install -e ".[dev]"
-bash scripts/download_data.sh          # pinned commit of FlakeFlagger
+bash scripts/download_data.sh          # FlakeFlagger at a pinned commit
 python -m flaky_triage.data            # builds data/tests.csv.gz
-python -m flaky_triage.train           # CV, MLflow runs, registers the served model
+python -m flaky_triage.context         # adds setup code for each test class
+python -m flaky_triage.train           # cross-validation, MLflow runs, model registry
 mlflow ui --backend-store-uri sqlite:///mlflow.db
 ```
 
+## Data
+
+[FlakeFlagger](https://github.com/AlshammariA/FlakeFlagger) (Alshammari et al., ICSE 2021). The authors reran the test suites of 24 Java projects 10,000 times and labeled a test flaky if it both passed and failed.
+
+After joining their feature table, rerun results and test bodies: 22,179 tests from 23 projects, 810 flaky. Models are scored on the 21,690 tests that have source code (3.7% flaky).
+
 ## Models
 
-- `code`: logistic regression on tokens from the test body plus counts of patterns linked to flakiness (sleeps, threads, network, time, randomness, files). It only needs the source, so it works on any Java test.
-- `metrics`: gradient boosted trees on FlakeFlagger's runtime and history features (coverage, execution time, code churn). These need FlakeFlagger's instrumentation to compute.
-- `combined`: tokens, code patterns and metrics together.
-- `shared`: built to carry over to new codebases. The logistic regression only keeps tokens used in at least 5 training projects, so names private to one codebase drop out, and it is averaged with gradient boosted trees on the code pattern counts. It only needs the source.
-- `suite`: `shared` plus FlakeFlagger's metrics, with each test's code stats and metrics also expressed as a percentile within its own project. It scores a whole test suite at once, so it needs the project's other tests and the instrumentation.
+| Model | Input | Notes |
+|---|---|---|
+| `code` | Test body | Logistic regression on code tokens plus counts of flaky patterns (sleeps, threads, network, time, randomness, files). Default served model. |
+| `metrics` | FlakeFlagger metrics | Gradient boosted trees on coverage, execution time and churn. Needs FlakeFlagger's instrumentation. |
+| `combined` | Body and metrics | Tokens, patterns and metrics in one logistic regression. |
+| `shared` | Test body | Keeps only tokens used in 5 or more training projects, averaged with trees on the pattern counts. Meant for new codebases. |
+| `suite` | Body, metrics, other tests | `shared` plus metrics and per-project percentiles. Scores a whole suite at once. |
+| `code+setup` | Body and setup code | `code` plus tokens and pattern counts from the class's setup code. Used by the MCP server when it can read the test file. |
 
-## Results so far
+## Results
 
-Each model is scored two ways. Stratified 5-fold CV mixes tests from all projects, as the FlakeFlagger paper did. Leave-one-project-out trains on 22 projects and scores the held-out one, which is what you get on a codebase the model has never seen. Intervals are 95% bootstrap (resampling projects for leave-one-project-out).
+Two evaluation schemes:
+
+- Stratified 5-fold CV mixes tests from all projects, as in the FlakeFlagger paper.
+- Leave-one-project-out trains on 22 projects and tests on the held-out one. This matches using the model on a new codebase.
+
+Intervals are 95% bootstrap. Leave-one-project-out intervals resample projects.
 
 | Model | CV | PR-AUC | ROC-AUC | F1 at 0.5 |
 |---|---|---|---|---|
@@ -56,23 +74,40 @@ Each model is scored two ways. Stratified 5-fold CV mixes tests from all project
 | suite | stratified | 0.72 (0.69-0.75) | 0.97 | 0.55 |
 | suite | leave project out | 0.21 (0.10-0.48) | 0.81 | 0.26 |
 
+PR-AUC chance level is 0.037. Full numbers: `results/cv_metrics.csv`.
+
 ### New projects
 
-The leave-project-out PR-AUC above pools every project's tests, so it also asks whether a score of 0.3 means the same thing in every codebase. Averaging PR-AUC within each project instead, against 0.11 for random scores (higher than the 0.09 flaky share, because small projects with few flaky tests give random rankings a head start), `code` scores 0.23, `shared` 0.23 and `suite` 0.29. So the models do rank a new project's tests better than chance, and much of what the pooled number punishes is that scores are not comparable across projects. `shared` gives up a lot on projects it has seen (0.58 against 0.76), so `code` stays the default and `shared` is registered separately for new codebases. The intervals for the leave-project-out rows still overlap, since 22 projects is not many.
+The leave-project-out PR-AUC pools all projects, so it also penalizes scores that mean different things in different codebases. Averaged within each project instead:
 
-The chance level for PR-AUC is 0.037. Within a project the models are useful. On a new project they rank flaky tests better than chance but most of what they flag is not flaky, because much of the signal is project-specific vocabulary. In practice that means training on your own repository's rerun history, not shipping one global model. Full numbers are in `results/cv_metrics.csv`.
+| Model | PR-AUC within each project |
+|---|---|
+| random scores | 0.11 |
+| code | 0.23 |
+| shared | 0.23 |
+| suite | 0.29 |
 
-The served model is `code`, trained on all tests and registered in MLflow as `flaky-triage-code` with the alias `champion`.
+The random baseline is above the 0.09 flaky share because small projects with few flaky tests favor random rankings.
 
-## Using it from an agent
+The models rank a new project's tests better than chance, but most flagged tests on a new project are not flaky. Much of the signal is project-specific vocabulary, so training on your own repository's rerun history works best. `shared` loses accuracy on seen projects (0.58 vs 0.76), so `code` stays the default and `shared` is registered separately. With 22 projects, the leave-project-out intervals overlap.
 
-The MCP server exposes two tools. `classify_failure` takes the body of a failing test, and optionally its recent results on the same commit, and returns a flaky probability, a recommendation (`rerun` or `investigate`), a reason, the flakiness-related patterns it found, and which model scored it. If the test both passed and failed on the same commit it is flaky by definition and the model is skipped. `model_info` reports the models and threshold in use.
-
-An agent can also pass `test_file`, the path to the test's `.java` file in its checkout. The server then reads the class's setup methods, fields and initializers, follows base classes it can find in the same repository (up to three levels), and scores the test with the `code+setup` model (see [Setup code](#setup-code)). Patterns found in the setup code come back marked `setup:`, such as `setup:network`. An agent that already has the setup code can pass it as `setup_source` instead. If no setup code is found, the file cannot be read, or the setup model is not registered, the body-only `code` model is used and the response says `"model": "code"`.
+## MCP server
 
 ```bash
-python -m flaky_triage.mcp_server     # stdio; loads flaky-triage-code and flaky-triage-setup @champion
+python -m flaky_triage.mcp_server     # stdio
 ```
+
+Tools:
+
+- `classify_failure(test_source, recent_results=None, test_file=None, setup_source=None)` returns a flaky probability, a recommendation (`rerun` or `investigate`), a reason, the flaky patterns found, and the model used.
+- `model_info()` returns the model URIs and threshold.
+
+Behavior:
+
+- If `recent_results` shows the test both passed and failed on the same commit, the test is flaky and the model is skipped.
+- With `test_file`, the server reads the class's setup methods, fields and initializers, follows base classes in the same repository (up to three levels), and scores with `code+setup`. Patterns from setup code are prefixed with `setup:`, for example `setup:network`.
+- `setup_source` passes setup code directly instead of a file path.
+- If no setup code is found, the file can't be read, or the setup model isn't registered, the server uses `code` and returns `"model": "code"`.
 
 Client config:
 
@@ -91,19 +126,31 @@ Client config:
 }
 ```
 
-`FLAKY_TRIAGE_MODEL_URI` and `FLAKY_TRIAGE_SETUP_MODEL_URI` can point at any MLflow model, including a saved model folder. For a codebase the training data does not cover, `models:/flaky-triage-shared@champion` is the better choice.
+| Variable | Default |
+|---|---|
+| `FLAKY_TRIAGE_MODEL_URI` | `models:/flaky-triage-code@champion` |
+| `FLAKY_TRIAGE_SETUP_MODEL_URI` | `models:/flaky-triage-setup@champion` |
+| `FLAKY_TRIAGE_THRESHOLD` | `0.5` |
 
-## Does it save fix attempts?
+Both URIs accept any MLflow model, including a saved model folder. For a codebase outside the training data, `models:/flaky-triage-shared@champion` works better.
 
-`python -m flaky_triage.simulate` models a stream of CI failures. A share of them come from flaky tests, weighted by how often each test failed in the 10,000 reruns, and the rest are real regressions on random tests, which fail every rerun. Each policy is scored on wasted fix attempts (trying to fix a flaky failure) and reruns, as expected counts per 1,000 failures. Scores are out-of-fold, and the intervals resample projects.
+## Fix-attempt simulation
 
-- `fix_all`: try a fix on every failure.
+```bash
+python -m flaky_triage.simulate
+```
+
+Simulates a stream of CI failures. Flaky failures are drawn in proportion to how often each test failed in the 10,000 reruns. Real regressions are drawn from random tests and fail on every rerun. Each policy is scored on wasted fix attempts (fixing a flaky failure) and reruns per 1,000 failures, using out-of-fold scores. Intervals resample projects.
+
+Policies:
+
+- `fix_all`: fix every failure.
 - `rerun_all`: rerun once, fix only if it fails again.
-- `model`: rerun first only when the flaky score is at least 0.5.
-- `model_top`: rerun first when the score is in the top 10% of the test's own project. This uses no labels from the project, only how its tests score, so it works on a new codebase where a fixed threshold is miscalibrated.
+- `model`: rerun first when the score is 0.5 or higher.
+- `model_top`: rerun first when the score is in the top 10% of the test's own project. Uses no labels from that project.
 - `oracle`: rerun exactly the flaky failures.
 
-With 30% of failures coming from flaky tests and one rerun:
+30% flaky failures, one rerun:
 
 | Policy | Scores from | Wasted fixes | Reruns |
 |---|---|---|---|
@@ -115,15 +162,30 @@ With 30% of failures coming from flaky tests and one rerun:
 | model_top, `code` | unseen project | 246 (242-276) | 179 (96-197) |
 | model_top, `shared` | unseen project | 212 (193-279) | 258 (93-308) |
 
-One rerun does not clear every flaky failure, because the tests that fail most often in CI are the ones that fail most often on a rerun too. On projects it has seen, the model gets almost all of the benefit of rerunning everything with a third of the reruns, close to the oracle. On a new project at the default threshold it flags too little to matter. With `shared` and the per-project top 10%, it avoids about half of the wasted fixes that rerunning everything avoids (88 of 161) with about a quarter of the reruns. The 10% was set before running the simulation. Most of the gain over the first model comes from the per-project threshold, and the intervals for the two models overlap. `suite` ranks better by PR-AUC but does slightly worse here (227 wasted), probably because the simulation weights flaky tests by how often they fail, and PR-AUC counts every flaky test the same. Results with three reruns are in `results/fix_attempts_k3.csv`.
+Notes:
 
-### End to end through MCP
+- One rerun doesn't clear every flaky failure. Tests that fail often in CI also fail often on a rerun.
+- On seen projects, `model` is close to `oracle` with a third of the reruns of `rerun_all`.
+- On an unseen project, the 0.5 threshold flags too few tests. `shared` with `model_top` avoids 88 of the 161 wasted fixes that `rerun_all` avoids, with about a quarter of the reruns. The 10% cutoff was fixed before the run. Most of the gain comes from the per-project threshold, and the two models' intervals overlap.
+- `suite` has the best PR-AUC but wastes slightly more fixes here (227). The simulation weights flaky tests by failure rate, while PR-AUC weights them equally.
+- Three-rerun results: `results/fix_attempts_k3.csv`.
 
-`python -m flaky_triage.agent_replay` trains the code model without spring-boot, serves it with the real MCP server over stdio, and replays 500 sampled spring-boot failures, calling `classify_failure` for each one. It wasted 135 fix attempts with 3 reruns, against 64 wasted with 500 reruns for `rerun_all`. That matches the unseen-project result above. Tool latency was 7 ms at the median. The run is logged to MLflow as `agent-replay-spring-projects-spring-boot`.
+### End-to-end replay
 
-## A second dataset
+```bash
+python -m flaky_triage.agent_replay
+```
 
-To check that the results are not specific to FlakeFlagger, `code` and `shared` were trained on all of FlakeFlagger and scored on [IDoFT](https://mir.cs.illinois.edu/flakytests), the International Dataset of Flaky Tests, which includes the tests found by iDFlakies. Only NOD tests are used (they pass and fail on the same code in the same order, which is what FlakeFlagger's reruns label). Projects FlakeFlagger covers are left out, and test bodies are fetched from each project at the commit where the flaky test was found.
+Trains `code` without spring-boot, serves it through the MCP server over stdio, and replays 500 sampled spring-boot failures through `classify_failure`.
+
+| Policy | Wasted fixes | Reruns |
+|---|---|---|
+| model via MCP | 135 | 3 |
+| rerun_all | 64 | 500 |
+
+This matches the unseen-project simulation. Median tool latency: 7 ms. Logged to MLflow as `agent-replay-spring-projects-spring-boot`.
+
+## Second dataset: IDoFT
 
 ```bash
 bash scripts/download_idoft.sh
@@ -131,7 +193,14 @@ python -m flaky_triage.idoft            # builds data/idoft_tests.csv.gz
 python -m flaky_triage.cross_dataset    # results/cross_dataset_idoft.csv
 ```
 
-That gives 11,167 tests from 44 projects, 580 of them flaky. IDoFT only lists flaky tests, so every other test in the same modules counts as not flaky, and some of those may be flaky without anyone having caught it. One project (alibabacloud-tairjedis-sdk) has 336 of the flaky tests, so results are also shown without it.
+`code` and `shared` are trained on all of FlakeFlagger and tested on [IDoFT](https://mir.cs.illinois.edu/flakytests) (International Dataset of Flaky Tests, which includes the iDFlakies tests).
+
+- Only NOD tests are used. These pass and fail on the same code in the same order, which matches FlakeFlagger's labels.
+- Projects that FlakeFlagger covers are excluded.
+- Test bodies come from each project at the commit where the flaky test was reported.
+- 11,167 tests from 44 projects, 580 flaky.
+- IDoFT lists only flaky tests, so the other tests in the same modules are labeled not flaky. Some of them may be flaky and undetected.
+- One project (alibabacloud-tairjedis-sdk) has 336 of the flaky tests, so results are also shown without it.
 
 | Model | Projects | PR-AUC (chance) | ROC-AUC | PR-AUC within each project (random) | Flaky tests in project's top 10% |
 |---|---|---|---|---|---|
@@ -140,11 +209,28 @@ That gives 11,167 tests from 44 projects, 580 of them flaky. IDoFT only lists fl
 | shared | all 44 | 0.06 (0.05) | 0.54 (0.41-0.73) | 0.31 (0.22) | 12% |
 | shared | without the largest | 0.03 (0.02) | 0.55 (0.38-0.75) | 0.30 (0.21) | 14% |
 
-The models carry over weakly. Pooled across projects they are close to chance, and the ROC-AUC intervals include 0.5. Within each project they rank flaky tests above chance (0.30 against about 0.21, where 95% of random rankings stay under about 0.27), but a reviewer would rightly call that a small effect. `shared` does no better than `code` here, unlike on FlakeFlagger's own projects. Two likely reasons: the cause is often outside the test method (the largest project's tests talk to a Redis-compatible server set up in a shared base class, which a model that reads only the method cannot see), and IDoFT's non-flaky labels are less certain than FlakeFlagger's 10,000 reruns. The next section tests the first reason. The practical reading is that a flakiness model needs some labeled history from the codebase it serves, and on a fresh codebase rerun history is the stronger signal.
+Transfer is weak:
+
+- Pooled scores are close to chance, and the ROC-AUC intervals include 0.5.
+- Within each project the models beat chance (0.30 vs about 0.21; 95% of random rankings stay below about 0.27), but the effect is small.
+- `shared` is no better than `code` here.
+
+Likely causes:
+
+- The cause is often outside the test method. In the largest project, tests connect to a Redis-compatible server set up in a shared base class. The setup code section below tests this.
+- IDoFT's non-flaky labels are less reliable than FlakeFlagger's 10,000 reruns.
+
+On a new codebase, rerun history is a stronger signal than a model trained elsewhere.
 
 ## Setup code
 
-A test's flakiness often comes from code around it: a `setUp` method that starts a server, a field holding a shared client, or a base class that opens a database connection. FlakeFlagger only ships test method bodies, so `python -m flaky_triage.context` fetches each project at the commit its tests came from (the commits are in `scripts/flakeflagger_commits.csv`) and collects, for each test class, its annotations, fields, initializers, and setup and teardown methods, plus the same from up to three base classes in the repository. The `code+setup` model is `code` with tokens and pattern counts from that setup code added.
+Flakiness often comes from code around the test: a `setUp` method that starts a server, a shared client field, or a base class that opens a database connection. FlakeFlagger only includes test method bodies.
+
+`python -m flaky_triage.context` checks out each project at the commit its tests came from (`scripts/flakeflagger_commits.csv`) and collects, for each test class:
+
+- class annotations, fields and initializers
+- setup and teardown methods
+- the same from up to three base classes in the repository
 
 ```bash
 python -m flaky_triage.context          # adds a context column to data/tests.csv.gz
@@ -154,7 +240,7 @@ python -m flaky_triage.context --data data/idoft_tests.csv.gz \
 python -m flaky_triage.cross_dataset    # adds code+setup rows to the IDoFT results
 ```
 
-Setup code was found for 91% of the tests but only 75% of the flaky ones, so whether it was found is itself linked to the label. To keep that from leaking in, both models below are trained and scored only on the 19,777 tests (608 flaky) where it was found. Intervals resample whole projects. The gain column is a paired interval for `code+setup` minus `code`.
+Setup code was found for 91% of tests but only 75% of flaky tests, so whether it was found is correlated with the label. To avoid leakage, both models are trained and tested only on the 19,777 tests (608 flaky) where setup code was found. In the table, the `code` rows use the same tests, so they differ slightly from the earlier tables. Intervals resample projects. Gain is a paired interval for `code+setup` minus `code`.
 
 | Check | Measure | code | code+setup | Gain (95% interval) |
 |---|---|---|---|---|
@@ -168,19 +254,23 @@ Setup code was found for 91% of the tests but only 75% of the flaky ones, so whe
 | IDoFT, without the largest | ROC-AUC | 0.58 | 0.69 | |
 | IDoFT, without the largest | PR-AUC within each project (random 0.20) | 0.30 | 0.34 | -0.02 to +0.11 |
 
-Setup code helps, and it is the first change in this project that improves results on both datasets. The gains that clear zero are on FlakeFlagger: about 0.06 PR-AUC within each project, both for projects the model has seen and for one it has not. On IDoFT every number moves the right way, and ROC-AUC goes from close to chance to clearly above it, but with 44 projects the intervals on the gain still touch zero, so that part is a promising result rather than a settled one. The `code` rows here are trained on the same tests as `code+setup`, which is why they differ slightly from the tables above. `python -m flaky_triage.train` registers this model as `flaky-triage-setup`, trained on the tests where setup code was found, and the MCP server uses it when an agent passes the test's file.
+- On FlakeFlagger, setup code adds about 0.06 PR-AUC within each project, for seen and unseen projects. Both intervals are above zero.
+- On IDoFT, every metric improves and ROC-AUC rises from near chance to 0.80. With 44 projects, the gain intervals still include zero.
+- `python -m flaky_triage.train` registers this model as `flaky-triage-setup`, trained on tests with setup code. The MCP server uses it when a request includes `test_file` or `setup_source`.
 
 ## Docker
-
-The image downloads the pinned data, fetches the test classes it needs from each project for the setup code, trains and registers the models at build time, and runs the MCP server over stdio. To let it read `test_file` paths, mount the checkout at the same path, for example `docker run -i --rm -v "$PWD:$PWD:ro" flaky-triage`.
 
 ```bash
 docker build -t flaky-triage .
 docker run -i --rm flaky-triage
 ```
 
-For an MCP client, use `docker` as the command with `["run", "-i", "--rm", "flaky-triage"]` as the arguments. CI builds the image on every push and checks that the setup-code model scores a sample test.
+The build downloads the pinned data, fetches the test classes needed for setup code, trains and registers the models, and starts the MCP server over stdio.
+
+- MCP client: command `docker`, args `["run", "-i", "--rm", "flaky-triage"]`.
+- To use `test_file`, mount the checkout at the same path: `docker run -i --rm -v "$PWD:$PWD:ro" flaky-triage`.
+- CI builds the image on every push and checks that the setup-code model scores a sample test.
 
 ## License
 
-MIT for the code. The FlakeFlagger data keeps its BSD 3-Clause license and is downloaded, not redistributed.
+Code: MIT. FlakeFlagger data: BSD 3-Clause (fetched by the download script, not included in this repo).
