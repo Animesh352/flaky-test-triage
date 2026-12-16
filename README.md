@@ -4,12 +4,7 @@
 
 Predicts whether a failing Java test is flaky, so a coding agent can rerun it before spending time on a fix. Models are tracked and registered in MLflow and served to agents through an MCP server.
 
-## Results at a glance
-
-- On projects in the training data, the model gets close to the benefit of rerunning every failure with a third of the reruns.
-- On a project the model has never seen, a fixed 0.5 threshold flags too few tests to help. The `shared` model with a per-project top 10% threshold avoids about half the wasted fixes that rerunning everything avoids, with about a quarter of the reruns.
-- On a second dataset (IDoFT), the models rank tests only slightly better than chance.
-- Adding the test class's setup code (`setUp` methods, fields, base classes) improves results on both datasets. The IDoFT gain is not yet statistically clear.
+Trained on FlakeFlagger (22,179 Java tests). It works well on projects it was trained on (PR-AUC 0.76, chance 0.037) and much worse on projects it has not seen (0.08 to 0.21).
 
 ```mermaid
 flowchart LR
@@ -87,9 +82,7 @@ The leave-project-out PR-AUC pools all projects, so it also penalizes scores tha
 | shared | 0.23 |
 | suite | 0.29 |
 
-The random baseline is above the 0.09 flaky share because small projects with few flaky tests favor random rankings.
-
-The models rank a new project's tests better than chance, but most flagged tests on a new project are not flaky. Much of the signal is project-specific vocabulary, so training on your own repository's rerun history works best. `shared` loses accuracy on seen projects (0.58 vs 0.76), so `code` stays the default and `shared` is registered separately. With 22 projects, the leave-project-out intervals overlap.
+On a new project the ranking is better than random, but most flagged tests are still not flaky. Much of the signal is project-specific vocabulary, so it is best to train on your own rerun history. `shared` does worse on seen projects (0.58 vs 0.76), so `code` is the default.
 
 ## MCP server
 
@@ -162,13 +155,9 @@ Policies:
 | model_top, `code` | unseen project | 246 (242-276) | 179 (96-197) |
 | model_top, `shared` | unseen project | 212 (193-279) | 258 (93-308) |
 
-Notes:
+On seen projects, `model` wastes about as few fixes as `rerun_all` with a third of the reruns. On an unseen project the 0.5 threshold flags too few tests, and `shared` with the top 10% cutoff works better: it avoids 88 of the 161 wasted fixes that `rerun_all` avoids, with about a quarter of the reruns.
 
-- One rerun doesn't clear every flaky failure. Tests that fail often in CI also fail often on a rerun.
-- On seen projects, `model` is close to `oracle` with a third of the reruns of `rerun_all`.
-- On an unseen project, the 0.5 threshold flags too few tests. `shared` with `model_top` avoids 88 of the 161 wasted fixes that `rerun_all` avoids, with about a quarter of the reruns. The 10% cutoff was fixed before the run. Most of the gain comes from the per-project threshold, and the two models' intervals overlap.
-- `suite` has the best PR-AUC but wastes slightly more fixes here (227). The simulation weights flaky tests by failure rate, while PR-AUC weights them equally.
-- Three-rerun results: `results/fix_attempts_k3.csv`.
+Results with three reruns are in `results/fix_attempts_k3.csv`.
 
 ### End-to-end replay
 
@@ -183,7 +172,7 @@ Trains `code` without spring-boot, serves it through the MCP server over stdio, 
 | model via MCP | 135 | 3 |
 | rerun_all | 64 | 500 |
 
-This matches the unseen-project simulation. Median tool latency: 7 ms. Logged to MLflow as `agent-replay-spring-projects-spring-boot`.
+With the default threshold the model flags almost nothing on this unseen project, as in the simulation. Median tool latency is 7 ms.
 
 ## Second dataset: IDoFT
 
@@ -209,18 +198,7 @@ python -m flaky_triage.cross_dataset    # results/cross_dataset_idoft.csv
 | shared | all 44 | 0.06 (0.05) | 0.54 (0.41-0.73) | 0.31 (0.22) | 12% |
 | shared | without the largest | 0.03 (0.02) | 0.55 (0.38-0.75) | 0.30 (0.21) | 14% |
 
-Transfer is weak:
-
-- Pooled scores are close to chance, and the ROC-AUC intervals include 0.5.
-- Within each project the models beat chance (0.30 vs about 0.21; 95% of random rankings stay below about 0.27), but the effect is small.
-- `shared` is no better than `code` here.
-
-Likely causes:
-
-- The cause is often outside the test method. In the largest project, tests connect to a Redis-compatible server set up in a shared base class. The setup code section below tests this.
-- IDoFT's non-flaky labels are less reliable than FlakeFlagger's 10,000 reruns.
-
-On a new codebase, rerun history is a stronger signal than a model trained elsewhere.
+Pooled scores are close to chance, and `shared` is no better than `code`. Within each project the models do slightly better than random (0.30 vs about 0.21). In the largest project the cause is outside the test method: the tests connect to a Redis-compatible server set up in a shared base class.
 
 ## Setup code
 
@@ -240,7 +218,7 @@ python -m flaky_triage.context --data data/idoft_tests.csv.gz \
 python -m flaky_triage.cross_dataset    # adds code+setup rows to the IDoFT results
 ```
 
-Setup code was found for 91% of tests but only 75% of flaky tests, so whether it was found is correlated with the label. To avoid leakage, both models are trained and tested only on the 19,777 tests (608 flaky) where setup code was found. In the table, the `code` rows use the same tests, so they differ slightly from the earlier tables. Intervals resample projects. Gain is a paired interval for `code+setup` minus `code`.
+Setup code was found for 91% of tests but only 75% of flaky tests. To avoid leaking the label, both models here use only the 19,777 tests (608 flaky) where it was found, so the `code` numbers differ slightly from the tables above. Gain is the 95% interval for `code+setup` minus `code`, resampling projects.
 
 | Check | Measure | code | code+setup | Gain (95% interval) |
 |---|---|---|---|---|
@@ -254,9 +232,9 @@ Setup code was found for 91% of tests but only 75% of flaky tests, so whether it
 | IDoFT, without the largest | ROC-AUC | 0.58 | 0.69 | |
 | IDoFT, without the largest | PR-AUC within each project (random 0.20) | 0.30 | 0.34 | -0.02 to +0.11 |
 
-- On FlakeFlagger, setup code adds about 0.06 PR-AUC within each project, for seen and unseen projects. Both intervals are above zero.
-- On IDoFT, every metric improves and ROC-AUC rises from near chance to 0.80. With 44 projects, the gain intervals still include zero.
-- `python -m flaky_triage.train` registers this model as `flaky-triage-setup`, trained on tests with setup code. The MCP server uses it when a request includes `test_file` or `setup_source`.
+Setup code helps on both datasets. The IDoFT gain intervals include zero, so that result is less certain.
+
+`python -m flaky_triage.train` registers this model as `flaky-triage-setup`.
 
 ## Docker
 
